@@ -748,8 +748,8 @@ export default function PracticePage() {
             onHintUsed={() => setHintsUsed((c) => c + 1)}
           />
 
-          {/* Sticky SM-2 Recall Rating Bar */}
-          <div className="surface-card p-5 space-y-4 sticky bottom-3 z-10 border-brand-primary/25 shadow-lg">
+          {/* SM-2 Recall Rating Bar */}
+          <div className="surface-card p-5 space-y-4 border-brand-primary/25">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-semibold text-text-main">
@@ -821,7 +821,7 @@ export default function PracticePage() {
             </div>
 
             {/* 1-5 Recall Buttons with Live SM-2 Interval Previews */}
-            <div className="grid grid-cols-5 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
               {[
                 { score: 1, label: 'Again' },
                 { score: 2, label: 'Hard' },

@@ -55,6 +55,28 @@ jobs:
       CI: true
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect affected scope
+        id: changes
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE_REF="origin/${{ github.base_ref }}"
+          elif [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${{ github.event.before }}^{commit}" 2>/dev/null; then
+            BASE_REF="${{ github.event.before }}"
+          else
+            BASE_REF="HEAD~1"
+          fi
+          echo "base_ref=$BASE_REF" >> "$GITHUB_OUTPUT"
+          CHANGED=$(git diff --name-only "$BASE_REF" HEAD || true)
+          echo "Changed files:"
+          echo "$CHANGED"
+          if echo "$CHANGED" | grep -qE '^(client/|server/|packages/shared/|e2e/|package\.json|pnpm-lock\.yaml|turbo\.json|\.github/workflows/ci\.yml)'; then
+            echo "run_e2e=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_e2e=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - uses: pnpm/action-setup@v4
         with:
@@ -78,23 +100,26 @@ jobs:
           pnpm --filter client exec tsc --noEmit
           pnpm --filter algoforge-server exec tsc --noEmit
 
-      - name: Lint All (Turbo)
-        run: pnpm run lint
+      - name: Lint All (Affected)
+        run: pnpm exec turbo run lint --filter="...[${{ steps.changes.outputs.base_ref }}...HEAD]"
 
-      - name: Build All (Turbo)
-        run: pnpm run build
+      - name: Build All (Affected)
+        run: pnpm exec turbo run build --filter="...[${{ steps.changes.outputs.base_ref }}...HEAD]"
 
-      - name: Unit Tests (Turbo)
-        run: pnpm run test:coverage
+      - name: Unit Tests (Affected)
+        run: pnpm exec turbo run test:coverage --filter="...[${{ steps.changes.outputs.base_ref }}...HEAD]"
 
       - name: Apply Prisma Migrations
+        if: steps.changes.outputs.run_e2e == 'true'
         working-directory: server
         run: pnpm exec prisma migrate deploy
 
       - name: Install Playwright Browsers
+        if: steps.changes.outputs.run_e2e == 'true'
         run: pnpm exec playwright install --with-deps chromium
 
       - name: Run E2E tests
+        if: steps.changes.outputs.run_e2e == 'true'
         run: pnpm exec playwright test
 
       - name: Upload Playwright Report

@@ -293,13 +293,14 @@ export default function SheetPage() {
   const virtualizer = useVirtualizer({
     count: flatRows.length,
     getScrollElement: () => mainScrollRef.current,
+    getItemKey: (index) => flatRows[index]?.key ?? index,
     estimateSize: (index) => {
       const row = flatRows[index];
       if (!row) return 60;
-      if (row.type === 'topic') return 72;
-      if (row.type === 'subtopic') return 56;
-      if (row.type === 'question') return density === 'compact' ? 50 : 62;
-      return 48;
+      if (row.type === 'topic') return 88;
+      if (row.type === 'subtopic') return 60;
+      if (row.type === 'question') return density === 'compact' ? 54 : 66;
+      return 52;
     },
     overscan: 8,
   });
@@ -1216,7 +1217,7 @@ function TopicRow({
   const pct = total > 0 ? Math.round((solved / total) * 100) : 0;
 
   return (
-    <div className="pb-2">
+    <div className="pb-3">
       <div
         id={topic.id}
         className={`surface-card card-hover flex items-center group/topic ${
