@@ -7,13 +7,13 @@ AlgoForge is a full-stack Data Structures and Algorithms (DSA) preparation studi
 ## 1. High-Level System Overview
 
 ```mermaid
-%%{init: {'theme': 'base', 'themeVariables': {'fontFamily': 'Inter, system-ui, sans-serif', 'fontSize': '13px', 'lineColor': '#64748b'}}}%%
+%%{init: {'theme': 'dark', 'themeVariables': {'fontFamily': 'Inter, system-ui, sans-serif', 'fontSize': '13px', 'darkMode': true, 'background': '#0d1117', 'primaryColor': '#161b22', 'primaryBorderColor': '#30363d', 'primaryTextColor': '#e6edf3', 'lineColor': '#8b949e', 'edgeLabelBackground': '#0d1117'}}}%%
 flowchart TD
-    classDef client fill:#0f172a,stroke:#3b82f6,stroke-width:2px,color:#f8fafc
-    classDef gateway fill:#1e293b,stroke:#60a5fa,stroke-width:1.5px,color:#f8fafc
-    classDef worker fill:#134e4a,stroke:#14b8a6,stroke-width:1.5px,color:#f0fdfa
-    classDef store fill:#312e81,stroke:#818cf8,stroke-width:1.5px,color:#eef2ff
-    classDef external fill:#3f2e18,stroke:#f59e0b,stroke-width:1.5px,color:#fef3c7
+    classDef client fill:#0c192c,stroke:#3b82f6,stroke-width:2px,color:#f0f6fc
+    classDef gateway fill:#161b22,stroke:#60a5fa,stroke-width:1.5px,color:#e6edf3
+    classDef worker fill:#0d2d2a,stroke:#14b8a6,stroke-width:1.5px,color:#ccfbf1
+    classDef store fill:#1e1b4b,stroke:#818cf8,stroke-width:1.5px,color:#e0e7ff
+    classDef external fill:#271a0c,stroke:#f59e0b,stroke-width:1.5px,color:#fef3c7
 
     subgraph ClientTier["1. Client Tier (Vercel / SPA)"]
         Client["React 19 + Vite 7 + TanStack Query 5 + Zustand"]:::client
@@ -40,6 +40,12 @@ flowchart TD
         Ext["LeetCode / Codeforces / CodeChef / GFG / AtCoder / GitHub / Gemini"]:::external
     end
 
+    style ClientTier fill:#0d1117,stroke:#30363d,color:#93c5fd
+    style Gateway fill:#0d1117,stroke:#30363d,color:#93c5fd
+    style Async fill:#0d1117,stroke:#30363d,color:#5eead4
+    style Data fill:#0d1117,stroke:#30363d,color:#a5b4fc
+    style External fill:#0d1117,stroke:#30363d,color:#fcd34d
+
     Client <-->|"HTTPS JSON + CSRF"| API
     Client <-->|"SSE (Last-Event-ID)"| SSE
     Client <-->|"WebSocket"| WS
@@ -62,7 +68,7 @@ flowchart TD
 ### Real-Time Async Job & SSE Event Lifecycle
 
 ```mermaid
-%%{init: {'theme': 'base', 'themeVariables': {'fontFamily': 'Inter, system-ui, sans-serif', 'fontSize': '13px'}}}%%
+%%{init: {'theme': 'dark', 'themeVariables': {'fontFamily': 'Inter, system-ui, sans-serif', 'fontSize': '13px', 'darkMode': true, 'background': '#0d1117', 'actorBkg': '#161b22', 'actorBorder': '#3b82f6', 'actorTextColor': '#f0f6fc', 'actorLineColor': '#30363d', 'signalColor': '#e6edf3', 'signalTextColor': '#e6edf3', 'labelBoxBkgColor': '#161b22', 'labelBoxBorderColor': '#30363d', 'labelTextColor': '#e6edf3', 'loopTextColor': '#5eead4', 'activationBkgColor': '#1f2937', 'activationBorderColor': '#60a5fa'}}}%%
 sequenceDiagram
     autonumber
     actor User as Browser (React Query)
@@ -178,6 +184,7 @@ server/src/
 
 ### Core Curriculum, SM-2 & AI Learning
 ```mermaid
+%%{init: {'theme': 'dark', 'themeVariables': {'fontFamily': 'Inter, system-ui, sans-serif', 'fontSize': '12px', 'darkMode': true, 'background': '#0d1117', 'primaryColor': '#161b22', 'primaryBorderColor': '#3b82f6', 'primaryTextColor': '#e6edf3', 'lineColor': '#8b949e', 'attributeBackgroundColorOdd': '#0d1117', 'attributeBackgroundColorEven': '#161b22'}}}%%
 erDiagram
     User ||--o{ Topic : owns
     User ||--o{ Question : owns
@@ -256,6 +263,7 @@ erDiagram
 
 ### Social, Integrations & Async Telemetry
 ```mermaid
+%%{init: {'theme': 'dark', 'themeVariables': {'fontFamily': 'Inter, system-ui, sans-serif', 'fontSize': '12px', 'darkMode': true, 'background': '#0d1117', 'primaryColor': '#161b22', 'primaryBorderColor': '#14b8a6', 'primaryTextColor': '#e6edf3', 'lineColor': '#8b949e', 'attributeBackgroundColorOdd': '#0d1117', 'attributeBackgroundColorEven': '#161b22'}}}%%
 erDiagram
     User ||--o{ RefreshToken : authenticates
     User ||--o{ Sheet : publishes
