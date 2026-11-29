@@ -7,32 +7,46 @@ AlgoForge is a full-stack Data Structures and Algorithms (DSA) preparation studi
 ## 1. High-Level System Overview
 
 ```mermaid
-flowchart LR
-    Client["Client SPA (React 19 + Vite 7 + TanStack Query + Zustand)"]
-    API["Express 5 REST API (Node 20)"]
-    SSE["Unified SSE Event Bus (/api/v1/events/stream)"]
-    WS["Study Rooms WebSocket (/ws/rooms)"]
-    Queues["BullMQ Queues (sync / mutation / export / maintenance / dlq)"]
-    Worker["Dedicated Worker (server/src/worker.ts)"]
-    HttpClient["ExternalHttpClient (Token Bucket + Circuit Breaker)"]
-    DB[("PostgreSQL + Prisma ORM")]
-    Redis[("Redis (Cache + Pub/Sub + Streams + Locks)")]
-    Ext["External Platforms & Google Gemini"]
+flowchart TD
+    subgraph ClientTier["Client Tier"]
+        Client["React 19 SPA (Vite 7 + TanStack Query + Zustand)"]
+    end
+
+    subgraph Gateway["API & Real-Time Gateway (Express 5)"]
+        API["REST API (/api/v1)"]
+        SSE["Unified SSE Bus (/events/stream)"]
+        WS["Study Rooms WS (/ws/rooms)"]
+    end
+
+    subgraph Async["Async Workers & External Resilience"]
+        Queues["BullMQ Queues (sync / mutation / export / maintenance / dlq)"]
+        Worker["Worker Pool (server/src/worker.ts)"]
+        HttpClient["ExternalHttpClient (Token Bucket + Circuit Breaker)"]
+    end
+
+    subgraph Data["Data & External Services"]
+        DB[("PostgreSQL 16 + Prisma ORM")]
+        Redis[("Redis 7 (Lua Cache + Pub/Sub + Streams)")]
+        Ext["LeetCode / CF / CodeChef / GFG / AtCoder / GitHub / Gemini"]
+    end
 
     Client <-->|"HTTPS JSON + CSRF"| API
-    Client <-->|"SSE (Last-Event-ID replay)"| SSE
+    Client <-->|"SSE (Last-Event-ID)"| SSE
     Client <-->|"WebSocket"| WS
+
     API <-->|"Prisma + pg.Pool"| DB
-    API <-->|"ioredis (Lua Tags + Brotli)"| Redis
+    API <-->|"Brotli + Lua Tags"| Redis
     API -->|"Deterministic jobId"| Queues
-    Queues -->|"Consume"| Worker
+
+    Queues --> Worker
     Worker <-->|"Prisma ORM"| DB
     Worker -->|"Publish Events"| Redis
     Redis -->|"Pub/Sub"| SSE
     Redis -->|"Pub/Sub"| WS
-    Worker --> HttpClient
+
     API --> HttpClient
-    HttpClient <-->|"Rate-limited & Backoff"| Ext
+    Worker --> HttpClient
+    HttpClient <-->|"Rate-Limited + Backoff"| Ext
 ```
 
 ---
@@ -126,6 +140,41 @@ server/src/
 - **SQL-Native Analytics (`analytics.repository.ts`)**: `DATE_TRUNC('day', ...)` heatmaps, ISO-week (`IYYY-Www`) velocity aggregations, pattern diagnostics, readiness scoring, and SQL `ORDER BY RANDOM()` exploration run directly in PostgreSQL.
 - **True SM-2 & Deep Practice Columns**: `Question` stores `easeFactor`, `intervalDays`, `repetitions`, `lapses`, `lastConfidence`, `timeComplexity`, `spaceComplexity`, and `patternTags`; `QuestionAttempt` stores `durationSeconds`, `hintsUsed`, `mistakeType`, `timeComplexity`, `spaceComplexity`, `codeSnapshot`, `language`, and `isRevision`.
 - **Extended Domain Tables**: `BackgroundJob`, `ContestReminder`, `StudyPath`, `HintSession`, `StudyRoom`, `StudyRoomParticipant`, `GroupChallenge`, `GroupActivity`, `RatingHistory`, and `DataExport`.
+
+### Core Curriculum, SM-2 & AI Learning
+```mermaid
+erDiagram
+    User ||--o{ Topic : owns
+    User ||--o{ Question : owns
+    Topic ||--o{ SubTopic : contains
+    Topic ||--o{ Question : contains
+    SubTopic ||--o{ Question : contains
+    Question ||--o{ QuestionAttempt : logs
+    User ||--o{ QuestionAttempt : makes
+    Question ||--o{ QuestionTag : tagged
+    Tag ||--o{ QuestionTag : labels
+    User ||--o{ StudyPath : follows
+    User ||--o{ HintSession : opens
+```
+
+### Social, Integrations & Async Telemetry
+```mermaid
+erDiagram
+    User ||--o{ RefreshToken : authenticates
+    User ||--o{ Sheet : publishes
+    User ||--o{ GroupMember : joins
+    Group ||--o{ GroupMember : has
+    Group ||--o{ GroupChallenge : runs
+    Group ||--o{ GroupActivity : logs
+    Group ||--o{ StudyRoom : hosts
+    StudyRoom ||--o{ StudyRoomParticipant : tracks
+    User ||--o{ PlatformIntegration : links
+    PlatformIntegration ||--o{ RatingHistory : records
+    User ||--o{ Notification : receives
+    User ||--o{ BackgroundJob : enqueues
+    User ||--o{ ContestReminder : sets
+    User ||--o{ DataExport : downloads
+```
 
 ---
 
