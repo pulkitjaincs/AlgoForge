@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 
 export class SubTopicRepository {
   async countByTopicId(topicId: string): Promise<number> {
-    return prisma.subTopic.count({ where: { topicId } });
+    return prisma.subTopic.count({ where: { topicId, deletedAt: null } });
   }
 
   async create(data: Prisma.SubTopicUncheckedCreateInput) {
@@ -25,9 +25,17 @@ export class SubTopicRepository {
   }
 
   async softDelete(id: string) {
-    return prisma.subTopic.update({
-      where: { id },
-      data: { deletedAt: new Date() },
+    const deletedAt = new Date();
+    return prisma.$transaction(async (tx) => {
+      const subTopic = await tx.subTopic.update({
+        where: { id },
+        data: { deletedAt },
+      });
+      await tx.question.updateMany({
+        where: { subTopicId: id, deletedAt: null },
+        data: { deletedAt },
+      });
+      return subTopic;
     });
   }
 
@@ -42,7 +50,7 @@ export class SubTopicRepository {
       const idParam = `$${params.length}`;
       params.push(index);
       const indexParam = `$${params.length}`;
-      
+
       caseParts.push(`WHEN ${idParam} THEN ${indexParam}::integer`);
       inParts.push(idParam);
     });

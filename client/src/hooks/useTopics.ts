@@ -1,21 +1,19 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { topicsApi } from '../api/topics';
+import { topicsApi, TopicStats } from '../api/topics';
 import { toast } from 'sonner';
+import { Topic } from '@algoforge/shared';
 
 export const useTopics = (queryStr: string = '') => {
-  return useQuery({
+  return useQuery<Topic[]>({
     queryKey: ['topics', queryStr],
     queryFn: () => topicsApi.getAll(queryStr),
   });
 };
 
 export const useTopicStats = () => {
-  return useQuery({
+  return useQuery<TopicStats>({
     queryKey: ['topicStats'],
-    queryFn: async () => {
-      const res = await topicsApi.getStats() as any;
-      return res.data;
-    },
+    queryFn: () => topicsApi.getStats(),
   });
 };
 
@@ -25,6 +23,8 @@ export const useCreateTopic = () => {
     mutationFn: topicsApi.create,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['topics'] });
+      queryClient.invalidateQueries({ queryKey: ['topicStats'] });
+      queryClient.invalidateQueries({ queryKey: ['analytics'] });
       toast.success('Topic created');
     },
   });
@@ -33,7 +33,13 @@ export const useCreateTopic = () => {
 export const useUpdateTopic = () => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, data }: { id: string; data: { title: string; description?: string } }) => topicsApi.update(id, data),
+    mutationFn: ({
+      id,
+      data,
+    }: {
+      id: string;
+      data: { title?: string; description?: string; status?: string };
+    }) => topicsApi.update(id, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['topics'] });
       toast.success('Topic updated');
@@ -47,8 +53,11 @@ export const useDeleteTopic = () => {
     mutationFn: topicsApi.delete,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['topics'] });
+      queryClient.invalidateQueries({ queryKey: ['topicStats'] });
       queryClient.invalidateQueries({ queryKey: ['analytics'] });
-      toast.success('Topic deleted');
+      queryClient.invalidateQueries({ queryKey: ['review'] });
+      queryClient.invalidateQueries({ queryKey: ['trash'] });
+      toast.success('Topic moved to trash');
     },
   });
 };
@@ -59,20 +68,24 @@ export const useReorderTopics = () => {
     mutationFn: topicsApi.reorder,
     onMutate: async (data: { orderedIds: string[] }) => {
       await queryClient.cancelQueries({ queryKey: ['topics'] });
-      const previousTopics = queryClient.getQueryData(['topics']);
-      
-      queryClient.setQueryData(['topics'], (old: any) => {
-        if (!old) return old;
-        return [...old].sort((a: any, b: any) => 
-          data.orderedIds.indexOf(a.id) - data.orderedIds.indexOf(b.id)
+      const previousQueries = queryClient.getQueriesData<Topic[]>({ queryKey: ['topics'] });
+
+      queryClient.setQueriesData<Topic[]>({ queryKey: ['topics'] }, (old) => {
+        if (!Array.isArray(old)) return old;
+        return [...old].sort(
+          (a, b) => data.orderedIds.indexOf(a.id) - data.orderedIds.indexOf(b.id)
         );
       });
-      return { previousTopics };
+
+      return { previousQueries };
     },
     onError: (_err, _variables, context) => {
-      if (context?.previousTopics) {
-        queryClient.setQueryData(['topics'], context.previousTopics);
-      }
+      context?.previousQueries?.forEach(([queryKey, data]) => {
+        queryClient.setQueryData(queryKey, data);
+      });
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ['topics'] });
     },
   });
 };

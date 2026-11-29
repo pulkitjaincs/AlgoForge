@@ -1,26 +1,53 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { sheetsApi } from '../api/sheets';
-import { SheetAgentPlanInput, SheetAgentApplyInput } from '@algoforge/shared';
+import {
+  sheetsApi,
+  GetPublicSheetsParams,
+  PublicSheetsResponse,
+  ImportPreviewResult,
+} from '../api/sheets';
+import {
+  SheetAgentPlanInput,
+  SheetAgentApplyInput,
+  ImportPreviewInput,
+  PublishSheetInput,
+} from '@algoforge/shared';
 import { toast } from 'sonner';
 
-export const usePublicSheets = () => {
-  return useQuery({
-    queryKey: ['sheets', 'public'],
-    queryFn: () => sheetsApi.getPublicSheets().then(res => res.data || res)
+export const usePublicSheets = (params?: GetPublicSheetsParams) => {
+  return useQuery<PublicSheetsResponse>({
+    queryKey: ['sheets', 'public', params || {}],
+    queryFn: async () => {
+      const res: any = await sheetsApi.getPublicSheets(params);
+      if (Array.isArray(res)) {
+        return {
+          sheets: res,
+          pagination: { total: res.length, page: 1, limit: res.length || 20, totalPages: 1 },
+        };
+      }
+      return {
+        sheets: res?.sheets || [],
+        pagination: res?.pagination || {
+          total: res?.sheets?.length || 0,
+          page: params?.page || 1,
+          limit: params?.limit || 12,
+          totalPages: 1,
+        },
+      };
+    },
   });
 };
 
 export const useMySheets = () => {
-  return useQuery({
+  return useQuery<any[]>({
     queryKey: ['sheets', 'my'],
-    queryFn: () => sheetsApi.getMySheets().then(res => res.data || res)
+    queryFn: () => sheetsApi.getMySheets(),
   });
 };
 
 export const useSheetDetails = (sheetId?: string) => {
   return useQuery({
     queryKey: ['sheets', sheetId],
-    queryFn: () => (sheetId ? sheetsApi.getSheetById(sheetId).then(res => res.data || res) : null),
+    queryFn: () => (sheetId ? sheetsApi.getSheetById(sheetId) : null),
     enabled: !!sheetId,
   });
 };
@@ -28,31 +55,38 @@ export const useSheetDetails = (sheetId?: string) => {
 export const usePublishSheet = () => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: sheetsApi.publishSheet,
+    mutationFn: (data: PublishSheetInput) => sheetsApi.publishSheet(data),
     onSuccess: () => {
       toast.success('Sheet published to community!');
       queryClient.invalidateQueries({ queryKey: ['sheets', 'public'] });
       queryClient.invalidateQueries({ queryKey: ['sheets', 'my'] });
     },
-    onError: (err: any) => {
-      toast.error(err.response?.data?.message || err.message || 'Failed to publish sheet');
-    }
   });
 };
+
+export type CloneSheetVariables =
+  | string
+  | { id: string; selectedTopicIndexes?: number[] };
 
 export const useCloneSheet = () => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: sheetsApi.cloneSheet,
+    mutationFn: (arg: CloneSheetVariables) =>
+      typeof arg === 'string'
+        ? sheetsApi.cloneSheet(arg)
+        : sheetsApi.cloneSheet(arg.id, arg.selectedTopicIndexes),
     onSuccess: (data: any) => {
-      toast.success(data?.message || 'Sheet cloned to your workspace!');
+      if (data?.jobId) {
+        toast.success(data?.message || 'Cloning sheet in background...');
+        queryClient.invalidateQueries({ queryKey: ['jobs'] });
+      } else {
+        toast.success(data?.message || 'Sheet cloned to your workspace!');
+        queryClient.invalidateQueries({ queryKey: ['topics'] });
+        queryClient.invalidateQueries({ queryKey: ['topicStats'] });
+        queryClient.invalidateQueries({ queryKey: ['analytics'] });
+      }
       queryClient.invalidateQueries({ queryKey: ['sheets', 'public'] });
-      queryClient.invalidateQueries({ queryKey: ['topics'] });
-      queryClient.invalidateQueries({ queryKey: ['analytics'] });
     },
-    onError: (err: any) => {
-      toast.error(err.response?.data?.message || err.message || 'Failed to clone sheet');
-    }
   });
 };
 
@@ -65,18 +99,12 @@ export const useDeleteSheet = () => {
       queryClient.invalidateQueries({ queryKey: ['sheets', 'public'] });
       queryClient.invalidateQueries({ queryKey: ['sheets', 'my'] });
     },
-    onError: (err: any) => {
-      toast.error(err.response?.data?.message || err.message || 'Failed to delete sheet');
-    }
   });
 };
 
 export const useSheetAgentPlan = () => {
   return useMutation({
     mutationFn: (data: SheetAgentPlanInput) => sheetsApi.planSheetAction(data),
-    onError: (err: any) => {
-      toast.error(err.response?.data?.message || err.message || 'AI Copilot failed to plan changes');
-    }
   });
 };
 
@@ -87,12 +115,17 @@ export const useSheetAgentApply = () => {
     onSuccess: (res: any) => {
       toast.success(res?.message || 'Sheet changes applied successfully!');
       queryClient.invalidateQueries({ queryKey: ['topics'] });
+      queryClient.invalidateQueries({ queryKey: ['topicStats'] });
       queryClient.invalidateQueries({ queryKey: ['sheets', 'public'] });
       queryClient.invalidateQueries({ queryKey: ['sheets', 'my'] });
       queryClient.invalidateQueries({ queryKey: ['analytics'] });
+      queryClient.invalidateQueries({ queryKey: ['review'] });
     },
-    onError: (err: any) => {
-      toast.error(err.response?.data?.message || err.message || 'Failed to apply sheet changes');
-    }
+  });
+};
+
+export const useImportPreview = () => {
+  return useMutation<ImportPreviewResult, Error, ImportPreviewInput>({
+    mutationFn: (data: ImportPreviewInput) => sheetsApi.importPreview(data),
   });
 };

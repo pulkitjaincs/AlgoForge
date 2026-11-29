@@ -1,4 +1,5 @@
 import { prisma } from '../config/database.js';
+import { AppError } from '../utils/AppError.js';
 
 export class TokenRepository {
   async createRefreshToken(
@@ -36,10 +37,13 @@ export class TokenRepository {
     ipAddress?: string
   ) {
     return prisma.$transaction(async (tx) => {
-      await tx.refreshToken.updateMany({
-        where: { token: oldHashedToken },
+      const updated = await tx.refreshToken.updateMany({
+        where: { token: oldHashedToken, isRevoked: false },
         data: { isRevoked: true },
       });
+      if (updated.count === 0) {
+        throw new AppError('Refresh token already rotated or revoked', 401);
+      }
       return this.createRefreshToken(userId, newHashedToken, expiresInDays, family, deviceInfo, ipAddress, tx);
     });
   }

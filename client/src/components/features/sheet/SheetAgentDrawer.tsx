@@ -1,20 +1,18 @@
-import React, { useState } from 'react';
+import { useState, useMemo, useEffect } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useSheetAgentPlan, useSheetAgentApply } from '../../../hooks/useSheets';
-import { SheetActionDiff, GeneratedTopic } from '@algoforge/shared';
+import { SheetActionDiff, Topic } from '@algoforge/shared';
+import { Modal } from '../../shared/Modal';
 import {
   Sparkles,
   X,
-  Send,
   CheckCircle2,
   Trash2,
   ExternalLink,
   ChevronDown,
   ChevronRight,
-  Sliders,
-  Layers,
-  Globe,
   RefreshCw,
-  AlertCircle
+  AlertTriangle,
 } from 'lucide-react';
 
 interface SheetAgentDrawerProps {
@@ -31,22 +29,53 @@ const QUICK_CHIPS = [
 ];
 
 export function SheetAgentDrawer({ isOpen, onClose }: SheetAgentDrawerProps) {
+  const queryClient = useQueryClient();
   const [prompt, setPrompt] = useState('');
   const [targetCount, setTargetCount] = useState<number>(20);
   const [topicFocus, setTopicFocus] = useState('All Topics');
   const [difficulty, setDifficulty] = useState('Any');
   const [diff, setDiff] = useState<SheetActionDiff | null>(null);
 
-  // Apply state
   const [destination, setDestination] = useState<'workspace' | 'sheet' | 'replace'>('workspace');
   const [sheetTitle, setSheetTitle] = useState('');
   const [isPublic, setIsPublic] = useState(true);
+  const [confirmReplaceOpen, setConfirmReplaceOpen] = useState(false);
 
-  // Expanded topics in preview
   const [expandedTopics, setExpandedTopics] = useState<Record<string, boolean>>({});
 
   const planMutation = useSheetAgentPlan();
   const applyMutation = useSheetAgentApply();
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !confirmReplaceOpen) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [isOpen, confirmReplaceOpen, onClose]);
+
+  const questionTitleById = useMemo(() => {
+    const map = new Map<string, string>();
+    if (!diff) return map;
+    const cached = queryClient.getQueriesData<Topic[]>({ queryKey: ['topics'] });
+    for (const [, list] of cached) {
+      if (!Array.isArray(list)) continue;
+      for (const topic of list) {
+        for (const q of topic.questions || []) {
+          if (q.id) map.set(q.id, q.title);
+        }
+        for (const st of topic.subTopics || []) {
+          for (const q of st.questions || []) {
+            if (q.id) map.set(q.id, q.title);
+          }
+        }
+      }
+    }
+    return map;
+  }, [queryClient, diff]);
 
   if (!isOpen) return null;
 
@@ -62,9 +91,8 @@ export function SheetAgentDrawer({ isOpen, onClose }: SheetAgentDrawerProps) {
       {
         onSuccess: (data: SheetActionDiff) => {
           setDiff(data);
-          // auto-expand all added topics
           const initialExpanded: Record<string, boolean> = {};
-          data.addedTopics.forEach((t, idx) => {
+          data.addedTopics.forEach((_t, idx) => {
             initialExpanded[`topic-${idx}`] = true;
           });
           setExpandedTopics(initialExpanded);
@@ -77,83 +105,102 @@ export function SheetAgentDrawer({ isOpen, onClose }: SheetAgentDrawerProps) {
     setExpandedTopics((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-  const handleApply = () => {
+  const executeApply = () => {
     if (!diff) return;
     applyMutation.mutate(
       {
         diff,
         destination,
-        sheetTitle: destination === 'sheet' ? sheetTitle || `Curated: ${prompt.slice(0, 40)}` : undefined,
+        sheetTitle:
+          destination === 'sheet'
+            ? sheetTitle.trim() || `Curated: ${prompt.slice(0, 40)}`
+            : undefined,
         isPublic,
       },
       {
         onSuccess: () => {
           setDiff(null);
           setPrompt('');
+          setConfirmReplaceOpen(false);
           onClose();
         },
       }
     );
   };
 
+  const handleApplyClick = () => {
+    if (!diff) return;
+    if (destination === 'replace') {
+      setConfirmReplaceOpen(true);
+      return;
+    }
+    executeApply();
+  };
+
   const totalQuestionsInDiff = diff
     ? diff.addedTopics.reduce(
-        (acc, t) => acc + t.subtopics.reduce((sAcc, st) => sAcc + st.questions.length, 0),
+        (acc, t) =>
+          acc +
+          (t.questions?.length || 0) +
+          t.subtopics.reduce((sAcc, st) => sAcc + st.questions.length, 0),
         0
       )
     : 0;
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden bg-black/60 backdrop-blur-sm flex justify-end animate-fade-in">
-      <div className="w-full max-w-2xl bg-bg-dark border-l border-border-dark flex flex-col h-full shadow-2xl relative">
+    <div
+      className="fixed inset-0 z-50 overflow-hidden bg-black/60 flex justify-end animate-fade-in"
+      role="dialog"
+      aria-modal="true"
+      aria-label="AI Sheet Copilot"
+    >
+      <div className="w-full max-w-2xl bg-bg-canvas border-l border-border-subtle flex flex-col h-full shadow-2xl">
         {/* Header */}
-        <div className="p-6 border-b border-border-dark flex items-center justify-between bg-bg-elevated/40">
-          <div className="flex items-center gap-3">
-            <div className="p-2 rounded-xl bg-brand-primary/20 border border-brand-primary/30 text-brand-primary shadow-inner">
-              <Sparkles className="w-5 h-5 animate-pulse" />
+        <div className="p-5 border-b border-border-subtle flex items-center justify-between bg-bg-surface">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="p-2 rounded-lg bg-brand-ai/15 border border-brand-ai/30 text-brand-ai shrink-0">
+              <Sparkles className="w-4 h-4" />
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h2 className="text-xl font-bold text-text-main">AI Sheet Copilot</h2>
-                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-brand-primary/10 text-brand-primary border border-brand-primary/20">
-                  Tool-Calling Agent
+                <h2 className="text-lg font-bold text-text-main">AI Sheet Copilot</h2>
+                <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded bg-brand-ai/12 text-brand-ai border border-brand-ai/25">
+                  Dry-Run Diff
                 </span>
               </div>
-              <p className="text-xs text-text-muted">
-                Natural language curriculum engineering with dry-run diff confirmation
+              <p className="text-xs text-text-muted truncate">
+                Natural-language curriculum engineering with atomic diff confirmation
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-2 rounded-lg text-text-muted hover:text-text-main hover:bg-border-dark/60 transition-colors"
+            className="btn-icon"
+            aria-label="Close AI Sheet Copilot"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Content Area */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-6">
-          {/* Prompt Section */}
-          <div className="space-y-3">
-            <label className="text-xs font-semibold text-text-main uppercase tracking-wider flex items-center gap-1.5">
-              <span>Goal or Target Job Description</span>
-            </label>
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+          <div className="space-y-2.5">
+            <label className="input-label">Goal or Target Job Description</label>
             <textarea
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
-              placeholder="e.g. 'Build a 20-problem sheet for Amazon SDE-1 focusing on DP and Trees', or paste a raw Job Description, or type 'Prune all solved questions'."
+              placeholder="e.g. 'Build a 20-problem sheet for Amazon SDE-1 focusing on DP and Trees', or 'Prune all solved questions'."
               rows={3}
-              className="input-field text-sm leading-relaxed"
+              className="input-field text-sm"
             />
-
-            {/* Quick chips */}
-            <div className="flex flex-wrap gap-2 pt-1">
+            <div className="flex flex-wrap gap-1.5">
               {QUICK_CHIPS.map((chip) => (
                 <button
                   key={chip}
+                  type="button"
                   onClick={() => setPrompt(chip)}
-                  className="px-2.5 py-1 rounded-lg text-xs font-medium bg-bg-elevated border border-border-dark text-text-muted hover:text-brand-primary hover:border-brand-primary/40 transition-colors"
+                  className="px-2.5 py-1 rounded-md text-xs font-medium bg-bg-surface border border-border-subtle text-text-muted hover:text-brand-ai hover:border-brand-ai/40 transition-colors cursor-pointer"
                 >
                   {chip}
                 </button>
@@ -161,12 +208,9 @@ export function SheetAgentDrawer({ isOpen, onClose }: SheetAgentDrawerProps) {
             </div>
           </div>
 
-          {/* Options */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-4 rounded-xl bg-bg-elevated/40 border border-border-dark">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3.5 rounded-xl bg-bg-surface border border-border-subtle">
             <div>
-              <label className="text-[11px] font-semibold text-text-muted uppercase tracking-wider block mb-1">
-                Problems ({targetCount})
-              </label>
+              <label className="input-label">Problems ({targetCount})</label>
               <select
                 value={targetCount}
                 onChange={(e) => setTargetCount(Number(e.target.value))}
@@ -176,14 +220,12 @@ export function SheetAgentDrawer({ isOpen, onClose }: SheetAgentDrawerProps) {
                 <option value={20}>20 Problems</option>
                 <option value={35}>35 Problems</option>
                 <option value={50}>50 Problems</option>
-                <option value={75}>75 Problems (Full Curriculum)</option>
+                <option value={75}>75 Problems</option>
               </select>
             </div>
 
             <div>
-              <label className="text-[11px] font-semibold text-text-muted uppercase tracking-wider block mb-1">
-                Topic Focus
-              </label>
+              <label className="input-label">Topic Focus</label>
               <select
                 value={topicFocus}
                 onChange={(e) => setTopicFocus(e.target.value)}
@@ -198,123 +240,144 @@ export function SheetAgentDrawer({ isOpen, onClose }: SheetAgentDrawerProps) {
             </div>
 
             <div>
-              <label className="text-[11px] font-semibold text-text-muted uppercase tracking-wider block mb-1">
-                Difficulty
-              </label>
+              <label className="input-label">Difficulty</label>
               <select
                 value={difficulty}
                 onChange={(e) => setDifficulty(e.target.value)}
                 className="input-field text-xs py-1.5"
               >
                 <option value="Any">Mixed / Realistic</option>
-                <option value="Easy">Easy (Warmups)</option>
-                <option value="Medium">Medium (FAANG Core)</option>
-                <option value="Hard">Hard (Competitive)</option>
+                <option value="Easy">Easy</option>
+                <option value="Medium">Medium</option>
+                <option value="Hard">Hard</option>
               </select>
             </div>
           </div>
 
-          {/* Plan Trigger Button */}
           <button
+            type="button"
             onClick={handlePlan}
             disabled={planMutation.isPending || !prompt.trim()}
-            className="w-full btn-primary py-2.5 flex items-center justify-center gap-2 font-semibold shadow-lg shadow-brand-primary/20"
+            className="w-full btn-ai py-2.5"
           >
             {planMutation.isPending ? (
               <>
                 <RefreshCw className="w-4 h-4 animate-spin" />
-                <span>Agent Planning Tool Calls...</span>
+                Planning Curriculum Diff...
               </>
             ) : (
               <>
                 <Sparkles className="w-4 h-4" />
-                <span>Generate Plan (Dry Run)</span>
+                Generate Plan (Dry Run)
               </>
             )}
           </button>
 
-          {/* Action Diff Preview Section */}
           {diff && (
-            <div className="space-y-5 pt-4 border-t border-border-dark animate-fade-in">
-              <div className="p-4 rounded-xl bg-brand-primary/10 border border-brand-primary/30">
-                <div className="flex items-center gap-2 text-brand-primary font-bold text-sm mb-1">
+            <div className="space-y-4 pt-4 border-t border-border-subtle animate-fade-in">
+              <div className="p-4 rounded-xl bg-brand-ai/10 border border-brand-ai/30">
+                <div className="flex items-center gap-2 text-brand-ai font-semibold text-sm mb-1">
                   <CheckCircle2 className="w-4 h-4" />
-                  <span>Agent Action Plan Ready</span>
+                  <span>Action Plan Ready</span>
                 </div>
                 <p className="text-xs text-text-main leading-relaxed">{diff.summary}</p>
-                <div className="flex items-center gap-3 mt-3 text-[11px] text-text-muted">
-                  <span className="font-semibold text-success">+{totalQuestionsInDiff} questions added</span>
+                <div className="flex items-center gap-3 mt-2.5 text-[11px] font-mono tabular-nums">
+                  <span className="font-semibold text-success">
+                    +{totalQuestionsInDiff} added
+                  </span>
                   {diff.removedQuestionIds.length > 0 && (
-                    <span className="font-semibold text-danger">-{diff.removedQuestionIds.length} pruned</span>
+                    <span className="font-semibold text-danger">
+                      -{diff.removedQuestionIds.length} removed
+                    </span>
                   )}
-                  <span>{diff.addedTopics.length} topics</span>
+                  <span className="text-text-muted">{diff.addedTopics.length} topics</span>
                 </div>
               </div>
 
-              {/* Destination Selector */}
-              <div className="space-y-3">
-                <label className="text-xs font-semibold text-text-main uppercase tracking-wider block">
-                  Choose Destination
-                </label>
+              {/* Removed questions preview */}
+              {diff.removedQuestionIds.length > 0 && (
+                <div className="p-3.5 rounded-xl bg-danger/8 border border-danger/25 space-y-2">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-danger">
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Questions Marked for Removal ({diff.removedQuestionIds.length})</span>
+                  </div>
+                  <div className="max-h-36 overflow-y-auto space-y-1">
+                    {diff.removedQuestionIds.map((qId) => (
+                      <div
+                        key={qId}
+                        className="text-xs px-2.5 py-1.5 rounded bg-bg-surface border border-danger/20 flex items-center justify-between gap-2"
+                      >
+                        <span className="text-text-main truncate">
+                          {questionTitleById.get(qId) || qId}
+                        </span>
+                        <span className="text-[10px] font-mono text-danger shrink-0">
+                          remove
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Destination selector */}
+              <div className="space-y-2.5">
+                <label className="input-label">Choose Destination</label>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <button
+                    type="button"
                     onClick={() => setDestination('workspace')}
-                    className={`p-3 rounded-xl border text-left transition-all ${
+                    className={`p-3 rounded-lg border text-left transition-colors cursor-pointer ${
                       destination === 'workspace'
-                        ? 'bg-brand-primary/20 border-brand-primary text-text-main shadow-md'
-                        : 'bg-bg-elevated border-border-dark text-text-muted hover:text-text-main'
+                        ? 'bg-brand-primary/12 border-brand-primary text-text-main'
+                        : 'bg-bg-surface border-border-subtle text-text-muted hover:text-text-main'
                     }`}
                   >
-                    <div className="font-bold text-xs mb-1">Append Workspace</div>
-                    <div className="text-[10px] text-text-muted leading-tight">
-                      Add to active study list
-                    </div>
+                    <div className="font-semibold text-xs mb-0.5">Append Workspace</div>
+                    <div className="text-[11px] text-text-muted">Add to current sheet</div>
                   </button>
 
                   <button
+                    type="button"
                     onClick={() => setDestination('sheet')}
-                    className={`p-3 rounded-xl border text-left transition-all ${
+                    className={`p-3 rounded-lg border text-left transition-colors cursor-pointer ${
                       destination === 'sheet'
-                        ? 'bg-brand-primary/20 border-brand-primary text-text-main shadow-md'
-                        : 'bg-bg-elevated border-border-dark text-text-muted hover:text-text-main'
+                        ? 'bg-brand-primary/12 border-brand-primary text-text-main'
+                        : 'bg-bg-surface border-border-subtle text-text-muted hover:text-text-main'
                     }`}
                   >
-                    <div className="font-bold text-xs mb-1">New Public Sheet</div>
-                    <div className="text-[10px] text-text-muted leading-tight">
-                      Publish to Community Discover
-                    </div>
+                    <div className="font-semibold text-xs mb-0.5">New Public Sheet</div>
+                    <div className="text-[11px] text-text-muted">Publish to Discover</div>
                   </button>
 
                   <button
+                    type="button"
                     onClick={() => setDestination('replace')}
-                    className={`p-3 rounded-xl border text-left transition-all ${
+                    className={`p-3 rounded-lg border text-left transition-colors cursor-pointer ${
                       destination === 'replace'
-                        ? 'bg-danger/20 border-danger text-text-main shadow-md'
-                        : 'bg-bg-elevated border-border-dark text-text-muted hover:text-text-main'
+                        ? 'bg-danger/12 border-danger text-text-main'
+                        : 'bg-bg-surface border-border-subtle text-text-muted hover:text-text-main'
                     }`}
                   >
-                    <div className="font-bold text-xs text-danger mb-1">Fresh Start</div>
-                    <div className="text-[10px] text-text-muted leading-tight">
-                      Replace current workspace
-                    </div>
+                    <div className="font-semibold text-xs text-danger mb-0.5">Fresh Start</div>
+                    <div className="text-[11px] text-text-muted">Replace workspace</div>
                   </button>
                 </div>
 
                 {destination === 'sheet' && (
-                  <div className="space-y-2 pt-2 animate-fade-in">
+                  <div className="space-y-2 pt-1">
                     <input
                       type="text"
                       value={sheetTitle}
                       onChange={(e) => setSheetTitle(e.target.value)}
-                      placeholder="Sheet Title (e.g. Amazon SDE-1 Curated 2026)"
-                      className="input-field text-xs py-2"
+                      placeholder="Sheet Title (e.g. Amazon SDE-1 Curated)"
+                      className="input-field text-xs"
                     />
                     <label className="flex items-center gap-2 text-xs text-text-muted cursor-pointer">
                       <input
                         type="checkbox"
                         checked={isPublic}
                         onChange={(e) => setIsPublic(e.target.checked)}
-                        className="rounded border-border-dark"
+                        className="rounded border-border-subtle"
                       />
                       <span>List publicly in Discover Sheets</span>
                     </label>
@@ -323,132 +386,177 @@ export function SheetAgentDrawer({ isOpen, onClose }: SheetAgentDrawerProps) {
               </div>
 
               {/* Topics Tree Preview */}
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-text-main uppercase tracking-wider">
-                    Curated Topics & Questions
-                  </span>
-                  <span className="text-xs text-text-muted">{totalQuestionsInDiff} total</span>
-                </div>
-
+              {diff.addedTopics.length > 0 && (
                 <div className="space-y-2">
-                  {diff.addedTopics.map((topic, tIdx) => {
-                    const topicKey = `topic-${tIdx}`;
-                    const isExpanded = !!expandedTopics[topicKey];
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-text-main uppercase tracking-wider">
+                      Topics & Questions
+                    </span>
+                    <span className="font-mono text-text-muted tabular-nums">
+                      {totalQuestionsInDiff} total
+                    </span>
+                  </div>
 
-                    return (
-                      <div
-                        key={tIdx}
-                        className="rounded-xl border border-border-dark bg-bg-elevated/40 overflow-hidden"
-                      >
-                        <button
-                          onClick={() => toggleTopic(topicKey)}
-                          className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-border-dark/30 transition-colors"
+                  <div className="space-y-2">
+                    {diff.addedTopics.map((topic, tIdx) => {
+                      const topicKey = `topic-${tIdx}`;
+                      const isExpanded = !!expandedTopics[topicKey];
+                      const topicCount =
+                        (topic.questions?.length || 0) +
+                        topic.subtopics.reduce((acc, s) => acc + s.questions.length, 0);
+
+                      return (
+                        <div
+                          key={tIdx}
+                          className="rounded-lg border border-border-subtle bg-bg-surface overflow-hidden"
                         >
-                          <div className="flex items-center gap-2 font-semibold text-sm text-text-main">
-                            {isExpanded ? (
-                              <ChevronDown className="w-4 h-4 text-brand-primary" />
-                            ) : (
-                              <ChevronRight className="w-4 h-4 text-text-muted" />
-                            )}
-                            <span>{topic.title}</span>
-                          </div>
-                          <span className="text-xs text-text-muted font-medium">
-                            {topic.subtopics.reduce((acc, s) => acc + s.questions.length, 0)} problems
-                          </span>
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleTopic(topicKey)}
+                            className="w-full px-3.5 py-2.5 flex items-center justify-between text-left hover:bg-bg-elevated transition-colors cursor-pointer"
+                          >
+                            <div className="flex items-center gap-2 font-semibold text-xs text-text-main">
+                              {isExpanded ? (
+                                <ChevronDown className="w-4 h-4 text-brand-ai" />
+                              ) : (
+                                <ChevronRight className="w-4 h-4 text-text-muted" />
+                              )}
+                              <span>{topic.title}</span>
+                            </div>
+                            <span className="text-xs font-mono text-text-muted tabular-nums">
+                              {topicCount} problems
+                            </span>
+                          </button>
 
-                        {isExpanded && (
-                          <div className="px-4 pb-4 space-y-3 border-t border-border-dark/40 pt-3">
-                            {topic.subtopics.map((sub, sIdx) => (
-                              <div key={sIdx} className="space-y-2">
-                                <div className="text-xs font-bold text-text-muted uppercase tracking-wider pl-2 border-l-2 border-brand-primary/40">
-                                  {sub.title}
-                                </div>
-                                <div className="space-y-1.5 pl-2">
-                                  {sub.questions.map((q, qIdx) => (
-                                    <div
-                                      key={qIdx}
-                                      className="flex items-center justify-between gap-3 p-2 rounded-lg bg-bg-dark border border-border-dark/60 text-xs"
-                                    >
-                                      <div className="flex items-center gap-2 min-w-0">
+                          {isExpanded && (
+                            <div className="px-3.5 pb-3 space-y-2.5 border-t border-border-subtle pt-2.5">
+                              {topic.subtopics.map((sub, sIdx) => (
+                                <div key={sIdx} className="space-y-1.5">
+                                  <div className="text-[11px] font-semibold text-text-muted uppercase tracking-wider pl-2 border-l-2 border-brand-ai/50">
+                                    {sub.title}
+                                  </div>
+                                  <div className="space-y-1 pl-2">
+                                    {sub.questions.map((q, qIdx) => (
+                                      <div
+                                        key={qIdx}
+                                        className="flex items-center justify-between gap-2 p-2 rounded bg-bg-elevated border border-border-subtle text-xs"
+                                      >
                                         <span className="font-medium text-text-main truncate">
                                           {q.title}
                                         </span>
-                                        {q.companyTags && q.companyTags.length > 0 && (
-                                          <span className="hidden sm:inline-block px-1.5 py-0.5 rounded text-[10px] bg-bg-elevated border border-border-dark text-text-muted">
-                                            {q.companyTags[0]}
-                                          </span>
-                                        )}
-                                      </div>
-                                      <div className="flex items-center gap-2 shrink-0">
-                                        <span
-                                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                            q.difficulty === 'Easy'
-                                              ? 'bg-success/15 text-success'
-                                              : q.difficulty === 'Hard'
-                                              ? 'bg-danger/15 text-danger'
-                                              : 'bg-warning/15 text-warning'
-                                          }`}
-                                        >
-                                          {q.difficulty}
-                                        </span>
-                                        {q.problemUrl && q.problemUrl !== '#' && (
-                                          <a
-                                            href={q.problemUrl}
-                                            target="_blank"
-                                            rel="noreferrer"
-                                            className="text-text-muted hover:text-brand-primary"
+                                        <div className="flex items-center gap-2 shrink-0">
+                                          <span
+                                            className={`badge ${
+                                              q.difficulty === 'Basic'
+                                                ? 'badge-basic'
+                                                : q.difficulty === 'Easy'
+                                                  ? 'badge-easy'
+                                                  : q.difficulty === 'Hard'
+                                                    ? 'badge-hard'
+                                                    : 'badge-medium'
+                                            }`}
                                           >
-                                            <ExternalLink className="w-3.5 h-3.5" />
-                                          </a>
-                                        )}
+                                            {q.difficulty}
+                                          </span>
+                                          {q.problemUrl && q.problemUrl !== '#' && (
+                                            <a
+                                              href={q.problemUrl}
+                                              target="_blank"
+                                              rel="noreferrer"
+                                              className="text-text-muted hover:text-brand-primary"
+                                            >
+                                              <ExternalLink className="w-3.5 h-3.5" />
+                                            </a>
+                                          )}
+                                        </div>
                                       </div>
-                                    </div>
-                                  ))}
+                                    ))}
+                                  </div>
                                 </div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           )}
         </div>
 
         {/* Footer */}
         {diff && (
-          <div className="p-4 border-t border-border-dark bg-bg-elevated/80 flex items-center justify-between gap-3">
+          <div className="p-4 border-t border-border-subtle bg-bg-surface flex items-center justify-between gap-3">
             <button
+              type="button"
               onClick={() => setDiff(null)}
               className="btn-secondary text-xs"
             >
               Reset Diff
             </button>
             <button
-              onClick={handleApply}
+              type="button"
+              onClick={handleApplyClick}
               disabled={applyMutation.isPending}
-              className="btn-primary text-xs flex items-center gap-2 font-bold px-5 py-2.5 shadow-lg shadow-brand-primary/25"
+              className={
+                destination === 'replace'
+                  ? 'btn-primary-danger text-xs'
+                  : 'btn-ai text-xs'
+              }
             >
               {applyMutation.isPending ? (
                 <>
-                  <RefreshCw className="w-4 h-4 animate-spin" />
-                  <span>Committing Changes...</span>
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  Applying...
                 </>
               ) : (
                 <>
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>Confirm & Apply Changes</span>
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  {destination === 'replace'
+                    ? 'Replace Workspace'
+                    : 'Confirm & Apply Changes'}
                 </>
               )}
             </button>
           </div>
         )}
       </div>
+
+      <Modal
+        isOpen={confirmReplaceOpen}
+        onClose={() => setConfirmReplaceOpen(false)}
+        title="Confirm Workspace Replacement"
+      >
+        <div className="space-y-4">
+          <div className="p-3 rounded-lg bg-danger/10 border border-danger/30 flex items-start gap-2.5 text-xs text-danger">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>
+              <strong>Fresh Start</strong> will archive your current workspace topics and
+              replace them with {diff?.addedTopics.length || 0} new topic(s) (
+              {totalQuestionsInDiff} problems).
+            </span>
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setConfirmReplaceOpen(false)}
+              className="btn-secondary"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={executeApply}
+              disabled={applyMutation.isPending}
+              className="btn-primary-danger"
+            >
+              {applyMutation.isPending ? 'Replacing...' : 'Yes, Replace Workspace'}
+            </button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

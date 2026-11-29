@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import * as integrationService from '../services/integration.service.js';
+import { AppError } from '../utils/AppError.js';
 
 export const getIntegrations = async (req: Request, res: Response) => {
   const integrations = await integrationService.getIntegrations(req.user!.id);
@@ -7,13 +8,15 @@ export const getIntegrations = async (req: Request, res: Response) => {
 };
 
 export const linkIntegration = async (req: Request, res: Response) => {
-  const { platform, username } = req.body;
-  const result = await integrationService.linkIntegration(req.user!.id, platform, username);
-  const { _warning, ...data } = result as any;
+  const { platform, username, accessToken } = req.body;
+  const result = await integrationService.linkIntegration(req.user!.id, platform, username, accessToken);
+  const { _warning, accessToken: _stripped, ...data } = result as any;
   res.status(201).json({
     success: true,
-    data,
-    warning: _warning || null,
+    data: {
+      ...data,
+      warning: _warning || null,
+    },
   });
 };
 
@@ -25,7 +28,7 @@ export const unlinkIntegration = async (req: Request, res: Response) => {
 
 export const syncIntegrations = async (req: Request, res: Response) => {
   const result = await integrationService.syncAllIntegrations(req.user!.id);
-  res.status(200).json({ success: true, data: result });
+  res.status(202).json({ success: true, data: result });
 };
 
 export const streamSyncIntegrations = async (req: Request, res: Response) => {
@@ -57,9 +60,10 @@ export const streamSyncIntegrations = async (req: Request, res: Response) => {
       res.write(`data: ${JSON.stringify({ type: 'complete', percent: 100, ...result })}\n\n`);
       res.end();
     }
-  } catch (err: any) {
+  } catch (err: unknown) {
+    const safeMessage = err instanceof AppError ? err.message : 'Platform synchronization failed';
     if (!res.writableEnded) {
-      res.write(`data: ${JSON.stringify({ type: 'error', message: err.message || 'Sync failed' })}\n\n`);
+      res.write(`data: ${JSON.stringify({ type: 'error', error: safeMessage })}\n\n`);
       res.end();
     }
   } finally {

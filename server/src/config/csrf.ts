@@ -1,13 +1,13 @@
 import { doubleCsrf } from 'csrf-csrf';
-import { env } from './env.js';
 import { Request } from 'express';
+import { env } from './env.js';
 
 export const {
   generateCsrfToken: generateToken,
   doubleCsrfProtection,
 } = doubleCsrf({
-  getSecret: () => env.JWT_SECRET,
-  getSessionIdentifier: (req: Request) => req.cookies?.['accessToken'] || 'default',
+  getSecret: () => env.CSRF_SECRET,
+  getSessionIdentifier: (req: Request) => req.cookies?.['token'] || `anon:${req.ip || 'default'}`,
   cookieName: 'x-csrf-token',
   cookieOptions: {
     sameSite: 'lax',

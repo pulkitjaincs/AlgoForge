@@ -1,6 +1,7 @@
 import { Outlet, Link, useNavigate } from 'react-router-dom';
-import { BookOpen, LogOut, LayoutDashboard } from 'lucide-react';
+import { BookOpen, LogOut, LayoutDashboard, Compass } from 'lucide-react';
 import { ThemeToggle } from '../components/shared/ThemeToggle';
+import { ServerWakingBanner } from '../components/shared/ServerWakingBanner';
 import { useEffect, useState } from 'react';
 import { useUser } from '../hooks/useAuth';
 import { authApi } from '../api/auth';
@@ -23,7 +24,7 @@ export default function LandingLayout() {
   const handleLogout = async () => {
     try {
       await authApi.logout();
-      queryClient.setQueryData(['user'], null);
+      queryClient.clear();
       navigate('/');
     } catch (err) {
       console.error('Logout failed', err);
@@ -31,59 +32,80 @@ export default function LandingLayout() {
   };
 
   return (
-    <div className="min-h-screen bg-bg-dark flex flex-col relative overflow-hidden">
-      {/* Background ambient light */}
-      <div className="absolute top-[-20%] left-[-10%] w-[50%] h-[50%] bg-brand-primary/20 blur-[120px] rounded-full pointer-events-none" />
-      <div className="absolute bottom-[-20%] right-[-10%] w-[50%] h-[50%] bg-brand-accent/20 blur-[120px] rounded-full pointer-events-none" />
-
-      <header 
-        className={`fixed top-0 left-0 right-0 z-50 transition-all duration-300 ${
-          scrolled ? 'bg-bg-dark/80 backdrop-blur-lg border-b border-border-dark py-3' : 'bg-transparent py-5'
+    <div className="min-h-screen bg-bg-canvas text-text-main flex flex-col">
+      <header
+        className={`fixed top-0 left-0 right-0 z-50 transition-colors duration-150 ${
+          scrolled
+            ? 'bg-bg-surface/95 border-b border-border-subtle py-3'
+            : 'bg-transparent py-4'
         }`}
       >
-        <div className="max-w-7xl mx-auto px-6 flex items-center justify-between">
-          <Link to="/" className="flex items-center gap-2 font-bold text-xl text-text-main group">
-            <div className="p-2 bg-gradient-to-br from-brand-primary/20 to-brand-secondary/20 border border-brand-primary/20 rounded-lg group-hover:border-brand-primary/50 transition-colors">
-              <BookOpen className="w-5 h-5 text-brand-primary" />
-            </div>
-            AlgoForge
-          </Link>
+        <ServerWakingBanner />
+        <div className="max-w-7xl mx-auto px-6 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-6">
+            <Link to="/" className="flex items-center gap-2 font-bold text-lg text-text-main">
+              <div className="p-1.5 bg-brand-primary/12 border border-brand-primary/25 rounded-lg">
+                <BookOpen className="w-4 h-4 text-brand-primary" />
+              </div>
+              <span>AlgoForge</span>
+            </Link>
+            <Link
+              to="/discover"
+              className="hidden sm:inline-flex items-center gap-1.5 text-sm font-medium text-text-muted hover:text-text-main transition-colors"
+            >
+              <Compass className="w-4 h-4" />
+              Explore Sheets
+            </Link>
+          </div>
 
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3">
             <ThemeToggle />
-            <div className="h-6 w-px bg-border-dark hidden sm:block" />
-            
+            <div className="h-5 w-px bg-border-subtle hidden sm:block" />
+
             {user ? (
               <>
-                <Link to="/app/dashboard" className="btn-primary py-2 px-4 shadow-brand-primary/20 flex items-center gap-2">
-                  <LayoutDashboard className="w-4 h-4" /> Dashboard
+                <Link to="/app/dashboard" className="btn-primary py-1.5 px-3.5 text-xs">
+                  <LayoutDashboard className="w-3.5 h-3.5" />
+                  Dashboard
                 </Link>
-                <button onClick={handleLogout} className="btn-ghost hidden sm:flex font-medium items-center gap-2 text-danger">
-                  <LogOut className="w-4 h-4" /> Logout
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="btn-ghost hidden sm:inline-flex text-danger"
+                >
+                  <LogOut className="w-4 h-4" />
+                  Logout
                 </button>
               </>
             ) : (
               <>
-                <Link to="/login" className="btn-ghost hidden sm:block font-medium">Sign In</Link>
-                <Link to="/register" className="btn-primary py-2 px-4 shadow-brand-primary/20">Get Started</Link>
+                <Link to="/login" className="btn-ghost hidden sm:inline-flex">
+                  Sign In
+                </Link>
+                <Link to="/register" className="btn-primary py-1.5 px-3.5 text-xs">
+                  Get Started
+                </Link>
               </>
             )}
           </div>
         </div>
       </header>
 
-      <main className="flex-1 mt-[80px]">
+      <main className="flex-1 pt-20">
         <Outlet />
       </main>
-      
-      <footer className="border-t border-border-dark mt-20 bg-bg-elevated/50 py-8 relative z-10">
+
+      <footer className="border-t border-border-subtle mt-16 bg-bg-surface py-8">
         <div className="max-w-7xl mx-auto px-6 flex flex-col md:flex-row justify-between items-center gap-4">
-          <div className="flex items-center gap-2 font-semibold text-text-main">
+          <div className="flex items-center gap-2 font-semibold text-sm text-text-main">
             <BookOpen className="w-4 h-4 text-brand-primary" />
             AlgoForge &copy; {new Date().getFullYear()}
           </div>
-          <div className="text-sm text-text-muted">
-            Forging paths to algorithmic mastery.
+          <div className="flex items-center gap-6 text-xs text-text-muted">
+            <Link to="/discover" className="hover:text-text-main transition-colors">
+              Discover Sheets
+            </Link>
+            <span>Precision DSA preparation studio.</span>
           </div>
         </div>
       </footer>

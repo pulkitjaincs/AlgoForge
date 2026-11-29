@@ -1,5 +1,8 @@
 import { cache } from '../utils/cache.js';
 import { prisma } from '../config/database.js';
+import { externalHttpClient } from '../utils/httpClient.js';
+import { ContestReminderInput } from '@algoforge/shared';
+import { logger } from '../utils/logger.js';
 
 export interface Contest {
   id: string;
@@ -9,6 +12,7 @@ export interface Contest {
   startTime: string; // ISO date string
   durationSeconds: number;
   status: 'UPCOMING' | 'LIVE' | 'COMPLETED';
+  stale?: boolean;
 }
 
 export interface UserContestRating {
@@ -50,12 +54,29 @@ interface CodeforcesResponse {
   result?: CodeforcesContest[];
 }
 
-const fetchLeetcodeContests = async (): Promise<Contest[]> => {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 6000);
+interface KontestsItem {
+  name: string;
+  url: string;
+  start_time: string;
+  end_time: string;
+  duration: string;
+  status?: string;
+}
 
+const CONTESTS_CACHE_KEY = 'contests:upcoming:all';
+const CONTESTS_STALE_KEY = 'contests:upcoming:stale';
+
+const computeStatus = (startMs: number, durationSeconds: number): Contest['status'] => {
+  const now = Date.now();
+  const endMs = startMs + durationSeconds * 1000;
+  if (now >= startMs && now < endMs) return 'LIVE';
+  if (now >= endMs) return 'COMPLETED';
+  return 'UPCOMING';
+};
+
+const fetchLeetcodeContests = async (): Promise<Contest[]> => {
   try {
-    const res = await fetch('https://leetcode.com/graphql', {
+    const data = await externalHttpClient.fetchJson<LeetCodeResponse>('https://leetcode.com/graphql', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -64,154 +85,140 @@ const fetchLeetcodeContests = async (): Promise<Contest[]> => {
       body: JSON.stringify({
         query: '{ topTwoContests { title titleSlug startTime duration cardImg } }',
       }),
-      signal: controller.signal,
+      timeoutMs: 6000,
+      retries: 1,
     });
 
-    if (!res.ok) return [];
-    if (!res.ok) return [];
-    const data = (await res.json()) as LeetCodeResponse;
     const contests = data?.data?.topTwoContests;
     if (!Array.isArray(contests)) return [];
 
-    const now = Date.now();
     return contests.map((c: LeetCodeContest) => {
       const startMs = c.startTime * 1000;
-      const endMs = startMs + c.duration * 1000;
-      let status: 'UPCOMING' | 'LIVE' | 'COMPLETED' = 'UPCOMING';
-      if (now >= startMs && now < endMs) {
-        status = 'LIVE';
-      } else if (now >= endMs) {
-        status = 'COMPLETED';
-      }
-
       return {
         id: `leetcode-${c.titleSlug}`,
         title: c.title,
-        platform: 'leetcode',
+        platform: 'leetcode' as const,
         url: `https://leetcode.com/contest/${c.titleSlug}`,
         startTime: new Date(startMs).toISOString(),
         durationSeconds: c.duration,
-        status,
+        status: computeStatus(startMs, c.duration),
       };
     });
-  } catch {
+  } catch (err) {
+    logger.warn({ err }, 'Failed fetching LeetCode contests');
     return [];
-  } finally {
-    clearTimeout(timeoutId);
   }
 };
 
 const fetchCodeforcesContests = async (): Promise<Contest[]> => {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 6000);
-
   try {
-    const res = await fetch('https://codeforces.com/api/contest.list?gym=false', {
-      signal: controller.signal,
-    });
+    const data = await externalHttpClient.fetchJson<CodeforcesResponse>(
+      'https://codeforces.com/api/contest.list?gym=false',
+      { timeoutMs: 6000, retries: 1 }
+    );
 
-    if (!res.ok) return [];
-    const data = (await res.json()) as CodeforcesResponse;
     if (data.status !== 'OK' || !Array.isArray(data.result)) return [];
 
-    const upcoming = data.result
+    return data.result
       .filter((c: CodeforcesContest) => c.phase === 'BEFORE' || c.phase === 'CODING')
-      .slice(0, 8);
-
-    return upcoming.map((c: CodeforcesContest) => {
-      const status: 'UPCOMING' | 'LIVE' = c.phase === 'CODING' ? 'LIVE' : 'UPCOMING';
-      return {
+      .slice(0, 10)
+      .map((c: CodeforcesContest) => ({
         id: `codeforces-${c.id}`,
         title: c.name,
-        platform: 'codeforces',
+        platform: 'codeforces' as const,
         url: `https://codeforces.com/contest/${c.id}`,
         startTime: new Date(c.startTimeSeconds * 1000).toISOString(),
         durationSeconds: c.durationSeconds,
-        status,
-      };
-    });
-  } catch {
+        status: c.phase === 'CODING' ? ('LIVE' as const) : ('UPCOMING' as const),
+      }));
+  } catch (err) {
+    logger.warn({ err }, 'Failed fetching Codeforces contests');
     return [];
-  } finally {
-    clearTimeout(timeoutId);
   }
 };
 
-// Generates scheduled weekly contests for platforms with regular cadence (AtCoder & CodeChef)
-const generateScheduledContests = (): Contest[] => {
-  const contests: Contest[] = [];
-  const now = new Date();
+const fetchKontestsFeed = async (
+  endpoint: string,
+  platform: 'atcoder' | 'codechef'
+): Promise<Contest[]> => {
+  try {
+    const items = await externalHttpClient.fetchJson<KontestsItem[]>(endpoint, {
+      timeoutMs: 6000,
+      retries: 1,
+    });
+    if (!Array.isArray(items)) return [];
 
-  // AtCoder: Every Saturday at 21:00 JST (12:00 UTC)
-  for (let i = 0; i < 3; i++) {
-    const d = new Date(now);
-    const day = d.getUTCDay();
-    const diff = (6 - day + 7) % 7 + (i * 7);
-    d.setUTCDate(d.getUTCDate() + diff);
-    d.setUTCHours(12, 0, 0, 0);
+    return items
+      .filter((item) => item.name && item.start_time)
+      .slice(0, 8)
+      .map((item) => {
+        const startMs = Date.parse(item.start_time);
+        const parsedDuration = Math.max(1800, Math.round(Number(item.duration) || 7200));
+        const slug = item.name
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/(^-|-$)/g, '')
+          .slice(0, 48);
 
-    if (d.getTime() > now.getTime() - 6000 * 1000) {
-      const duration = 6000; // 100 minutes
-      const end = d.getTime() + duration * 1000;
-      const status: 'UPCOMING' | 'LIVE' = now.getTime() >= d.getTime() && now.getTime() < end ? 'LIVE' : 'UPCOMING';
-      contests.push({
-        id: `atcoder-abc-${d.toISOString().slice(0, 10)}`,
-        title: `AtCoder Beginner Contest ${390 + i}`,
-        platform: 'atcoder',
-        url: 'https://atcoder.jp/contests',
-        startTime: d.toISOString(),
-        durationSeconds: duration,
-        status,
-      });
-    }
+        return {
+          id: `${platform}-${slug}-${new Date(startMs).toISOString().slice(0, 10)}`,
+          title: item.name,
+          platform,
+          url: item.url || (platform === 'atcoder' ? 'https://atcoder.jp/contests' : 'https://www.codechef.com/contests'),
+          startTime: new Date(startMs).toISOString(),
+          durationSeconds: parsedDuration,
+          status: computeStatus(startMs, parsedDuration),
+        };
+      })
+      .filter((c) => c.status !== 'COMPLETED');
+  } catch (err) {
+    logger.warn({ err, platform }, 'Failed fetching Kontests feed');
+    return [];
   }
-
-  // CodeChef: Every Wednesday at 20:00 IST (14:30 UTC)
-  for (let i = 0; i < 3; i++) {
-    const d = new Date(now);
-    const day = d.getUTCDay();
-    const diff = (3 - day + 7) % 7 + (i * 7);
-    d.setUTCDate(d.getUTCDate() + diff);
-    d.setUTCHours(14, 30, 0, 0);
-
-    if (d.getTime() > now.getTime() - 7200 * 1000) {
-      const duration = 7200; // 2 hours
-      const end = d.getTime() + duration * 1000;
-      const status: 'UPCOMING' | 'LIVE' = now.getTime() >= d.getTime() && now.getTime() < end ? 'LIVE' : 'UPCOMING';
-      contests.push({
-        id: `codechef-starters-${d.toISOString().slice(0, 10)}`,
-        title: `CodeChef Starters ${175 + i}`,
-        platform: 'codechef',
-        url: 'https://www.codechef.com/contests',
-        startTime: d.toISOString(),
-        durationSeconds: duration,
-        status,
-      });
-    }
-  }
-
-  return contests;
 };
 
-export const getUpcomingContests = async (platformFilter?: string, statusFilter?: string): Promise<Contest[]> => {
-  const cacheKey = 'contests:upcoming:all';
+export const fetchAndCombineContests = async (): Promise<Contest[]> => {
+  const [lc, cf, atcoder, codechef] = await Promise.all([
+    fetchLeetcodeContests(),
+    fetchCodeforcesContests(),
+    fetchKontestsFeed('https://kontests.net/api/v1/at_coder', 'atcoder'),
+    fetchKontestsFeed('https://kontests.net/api/v1/code_chef', 'codechef'),
+  ]);
 
+  const combined = [...lc, ...cf, ...atcoder, ...codechef];
+  combined.sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime());
+
+  if (combined.length > 0) {
+    await cache.set(CONTESTS_STALE_KEY, combined, 7 * 24 * 60 * 60);
+    return combined;
+  }
+
+  // Fallback to last known stale snapshot instead of synthetic numbers
+  const stale = await cache.get<Contest[]>(CONTESTS_STALE_KEY);
+  if (stale && stale.length > 0) {
+    return stale.map((c) => ({ ...c, stale: true }));
+  }
+
+  return [];
+};
+
+export const refreshContestsCache = async (): Promise<Contest[]> => {
+  const fresh = await fetchAndCombineContests();
+  if (fresh.length > 0) {
+    await cache.set(CONTESTS_CACHE_KEY, fresh, 900);
+  }
+  return fresh;
+};
+
+export const getUpcomingContests = async (
+  platformFilter?: string,
+  statusFilter?: string
+): Promise<Contest[]> => {
   const allContests = await cache.getOrSet<Contest[]>(
-    cacheKey,
-    async () => {
-      const [lc, cf] = await Promise.all([
-        fetchLeetcodeContests(),
-        fetchCodeforcesContests(),
-      ]);
-
-      const scheduled = generateScheduledContests();
-      const combined = [...lc, ...cf, ...scheduled];
-
-      // Sort by startTime ascending
-      combined.sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime());
-      return combined;
-    },
-    900 // 15 minutes TTL
+    CONTESTS_CACHE_KEY,
+    fetchAndCombineContests,
+    900,
+    { swrSeconds: 1800 }
   );
 
   return (allContests || []).filter((c) => {
@@ -247,4 +254,42 @@ export const getUserContestRatings = async (userId: string): Promise<UserContest
     tier: i.tier,
     lastSyncedAt: i.lastSyncedAt,
   }));
+};
+
+export const getUserContestReminders = async (userId: string) => {
+  return prisma.contestReminder.findMany({
+    where: { userId, startTime: { gte: new Date(Date.now() - 2 * 3600 * 1000) } },
+    orderBy: { startTime: 'asc' },
+  });
+};
+
+export const upsertContestReminder = async (
+  userId: string,
+  contestId: string,
+  input: ContestReminderInput
+) => {
+  return prisma.contestReminder.upsert({
+    where: { userId_contestId: { userId, contestId } },
+    update: {
+      platform: input.platform,
+      title: input.title,
+      startTime: new Date(input.startTime),
+      leadMinutes: input.leadMinutes ?? [1440, 60],
+    },
+    create: {
+      userId,
+      contestId,
+      platform: input.platform,
+      title: input.title,
+      startTime: new Date(input.startTime),
+      leadMinutes: input.leadMinutes ?? [1440, 60],
+      sentOffsets: [],
+    },
+  });
+};
+
+export const deleteContestReminder = async (userId: string, contestId: string) => {
+  await prisma.contestReminder.deleteMany({
+    where: { userId, contestId },
+  });
 };

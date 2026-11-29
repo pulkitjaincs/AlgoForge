@@ -7,9 +7,11 @@ import { Response } from 'express';
 import { RegisterInput, LoginInput } from '@algoforge/shared';
 import { userRepository } from '../repositories/user.repository.js';
 import { tokenRepository } from '../repositories/token.repository.js';
+import { cache } from '../utils/cache.js';
 
 export const register = async (data: RegisterInput) => {
-  const existingUser = await userRepository.findByEmail(data.email);
+  const email = data.email.trim().toLowerCase();
+  const existingUser = await userRepository.findByEmail(email);
   if (existingUser) {
     throw new AppError('Email already in use', 400);
   }
@@ -17,7 +19,7 @@ export const register = async (data: RegisterInput) => {
   const hashedPassword = await bcrypt.hash(data.password, 12);
   const user = await userRepository.create({
     name: data.name,
-    email: data.email,
+    email,
     password: hashedPassword,
   });
 
@@ -25,7 +27,8 @@ export const register = async (data: RegisterInput) => {
 };
 
 export const login = async (data: LoginInput) => {
-  const user = await userRepository.findByEmail(data.email);
+  const email = data.email.trim().toLowerCase();
+  const user = await userRepository.findByEmail(email);
   if (!user) {
     throw new AppError('Invalid credentials', 401);
   }
@@ -35,8 +38,8 @@ export const login = async (data: LoginInput) => {
     throw new AppError('Invalid credentials', 401);
   }
 
-
-  return { id: user.id, name: user.name, email: user.email };
+  const { password: _password, ...safeUser } = user;
+  return safeUser;
 };
 
 export const generateTokens = async (
@@ -45,11 +48,11 @@ export const generateTokens = async (
   meta?: { deviceInfo?: string; ipAddress?: string }
 ) => {
   const accessToken = jwt.sign({ userId }, env.JWT_SECRET, { expiresIn: '15m' });
-  
+
   const refreshTokenString = crypto.randomBytes(40).toString('hex');
   const hashedToken = crypto.createHash('sha256').update(refreshTokenString).digest('hex');
   const family = familyId || crypto.randomUUID();
-  
+
   await tokenRepository.createRefreshToken(
     userId,
     hashedToken,
@@ -71,7 +74,7 @@ export const refreshAccess = async (
 ) => {
   const hashedToken = crypto.createHash('sha256').update(refreshToken).digest('hex');
   const tokenRecord = await tokenRepository.findByToken(hashedToken);
-  
+
   if (!tokenRecord) {
     throw new AppError('Invalid refresh token', 401);
   }
@@ -116,23 +119,54 @@ export const refreshAccess = async (
   return { accessToken, refreshToken: refreshTokenString };
 };
 
+export const logout = async (refreshToken?: string, userId?: string) => {
+  let targetUserId = userId;
+
+  if (refreshToken) {
+    const hashedToken = crypto.createHash('sha256').update(refreshToken).digest('hex');
+    const record = await tokenRepository.findByToken(hashedToken);
+    if (record) {
+      targetUserId = targetUserId || record.userId;
+      if (record.family) {
+        await tokenRepository.revokeFamily(record.family);
+      } else {
+        await tokenRepository.delete(hashedToken);
+      }
+    } else {
+      await tokenRepository.delete(hashedToken).catch(() => {});
+    }
+  }
+
+  if (targetUserId) {
+    await cache.invalidateTag(`user:${targetUserId}:session`);
+  }
+};
+
 export const setAuthCookies = (res: Response, accessToken: string, refreshToken: string) => {
   res.cookie('token', accessToken, {
     httpOnly: true,
     secure: env.NODE_ENV === 'production',
-    sameSite: 'strict',
+    sameSite: 'lax',
+    path: '/',
     maxAge: 15 * 60 * 1000, // 15 mins
   });
 
   res.cookie('refreshToken', refreshToken, {
     httpOnly: true,
     secure: env.NODE_ENV === 'production',
-    sameSite: 'strict',
+    sameSite: 'lax',
+    path: '/',
     maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
   });
 };
 
 export const clearAuthCookies = (res: Response) => {
-  res.clearCookie('token');
-  res.clearCookie('refreshToken');
+  const cookieOpts = {
+    httpOnly: true,
+    secure: env.NODE_ENV === 'production',
+    sameSite: 'lax' as const,
+    path: '/',
+  };
+  res.clearCookie('token', cookieOpts);
+  res.clearCookie('refreshToken', cookieOpts);
 };

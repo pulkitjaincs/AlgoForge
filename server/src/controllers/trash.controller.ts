@@ -1,10 +1,16 @@
 import { Request, Response } from 'express';
-import { getTrashItems, restoreItem, permanentlyDeleteItem } from '../services/trash.service.js';
+import {
+  getTrashItems,
+  restoreItem,
+  permanentlyDeleteItem,
+  emptyTrash as emptyTrashService,
+  restoreAll as restoreAllService,
+} from '../services/trash.service.js';
 import { Topic, SubTopic, Question } from '@prisma/client';
 
 export const getTrash = async (req: Request, res: Response) => {
   const userId = req.user!.id;
-  
+
   const trashItems = await getTrashItems(userId);
 
   const formattedItems = [
@@ -42,5 +48,21 @@ export const permanentDelete = async (req: Request, res: Response) => {
   res.status(200).json({
     success: true,
     data: { message: 'Item permanently deleted' },
+  });
+};
+
+export const emptyTrash = async (req: Request, res: Response) => {
+  const counts = await emptyTrashService(req.user!.id);
+  res.status(200).json({
+    success: true,
+    data: { ...counts, message: 'Trash emptied permanently' },
+  });
+};
+
+export const restoreAll = async (req: Request, res: Response) => {
+  const counts = await restoreAllService(req.user!.id);
+  res.status(200).json({
+    success: true,
+    data: { ...counts, message: 'All trash items restored' },
   });
 };

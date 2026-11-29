@@ -2,14 +2,20 @@ import { Request, Response } from 'express';
 import * as topicService from '../services/topic.service.js';
 
 export const getAll = async (req: Request, res: Response) => {
+  const query = (res.locals.validated?.query as Record<string, unknown> | undefined) ?? req.query;
   const filters: topicService.TopicFilters = {
-    difficulty: req.query.difficulty as string,
-    platform: req.query.platform as string,
-    isSolved: req.query.isSolved as string,
-    isStarred: req.query.isStarred as string,
-    tag: req.query.tag as string,
+    difficulty: query.difficulty as string,
+    platform: query.platform as string,
+    isSolved: query.isSolved as string,
+    isStarred: query.isStarred as string,
+    tag: query.tag as string,
+    pattern: query.pattern as string,
   };
-  Object.keys(filters).forEach(key => filters[key as keyof topicService.TopicFilters] === undefined && delete filters[key as keyof topicService.TopicFilters]);
+  Object.keys(filters).forEach(
+    (key) =>
+      filters[key as keyof topicService.TopicFilters] === undefined &&
+      delete filters[key as keyof topicService.TopicFilters]
+  );
 
   const topics = await topicService.getAllTopics(req.user!.id, filters);
   res.status(200).json({ success: true, data: topics });
@@ -33,4 +39,9 @@ export const remove = async (req: Request, res: Response) => {
 export const reorder = async (req: Request, res: Response) => {
   await topicService.reorderTopics(req.user!.id, req.body.orderedIds);
   res.status(200).json({ success: true, data: {} });
+};
+
+export const resetProgress = async (req: Request, res: Response) => {
+  const result = await topicService.resetProgress(req.user!.id);
+  res.status(200).json({ success: true, data: result });
 };

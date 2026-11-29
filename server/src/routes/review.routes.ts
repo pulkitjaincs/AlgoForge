@@ -8,5 +8,6 @@ router.use(protect);
 
 router.get('/queue', reviewController.getQueue);
 router.get('/stats', reviewController.getStats);
+router.get('/forecast', reviewController.getForecast);
 
 export default router;

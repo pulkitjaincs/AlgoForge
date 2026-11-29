@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 
 export class TopicRepository {
   async countByUserId(userId: string): Promise<number> {
-    return prisma.topic.count({ where: { userId } });
+    return prisma.topic.count({ where: { userId, deletedAt: null } });
   }
 
   async create(data: Prisma.TopicUncheckedCreateInput) {
@@ -24,13 +24,59 @@ export class TopicRepository {
   }
 
   async softDelete(id: string) {
-    return prisma.topic.update({
-      where: { id },
-      data: { deletedAt: new Date() },
+    const deletedAt = new Date();
+    return prisma.$transaction(async (tx) => {
+      const topic = await tx.topic.update({
+        where: { id },
+        data: { deletedAt },
+      });
+      await tx.subTopic.updateMany({
+        where: { topicId: id, deletedAt: null },
+        data: { deletedAt },
+      });
+      await tx.question.updateMany({
+        where: {
+          deletedAt: null,
+          OR: [{ topicId: id }, { subTopic: { topicId: id } }],
+        },
+        data: { deletedAt },
+      });
+      return topic;
     });
   }
 
-  async reorder(userId: string, orderedIds: string[]) {
+  async resetProgress(userId: string) {
+    return prisma.$transaction(async (tx) => {
+      await tx.question.updateMany({
+        where: {
+          deletedAt: null,
+          OR: [
+            { userId },
+            { topic: { userId, deletedAt: null } },
+            { subTopic: { deletedAt: null, topic: { userId, deletedAt: null } } },
+          ],
+        },
+        data: {
+          isSolved: false,
+          attemptCount: 0,
+          lastAttemptedAt: null,
+          nextReviewAt: null,
+          easeFactor: 2.5,
+          intervalDays: 0,
+          repetitions: 0,
+          lapses: 0,
+          lastConfidence: null,
+        },
+      });
+
+      await tx.topic.updateMany({
+        where: { userId, deletedAt: null },
+        data: { status: 'Pending' },
+      });
+    });
+  }
+
+  async reorder(userId: string, orderedIds: string[], tx: { $executeRawUnsafe: typeof prisma.$executeRawUnsafe } = prisma) {
     if (orderedIds.length === 0) return;
     const params: any[] = [userId];
     const caseParts: string[] = [];
@@ -41,7 +87,7 @@ export class TopicRepository {
       const idParam = `$${params.length}`;
       params.push(index);
       const indexParam = `$${params.length}`;
-      
+
       caseParts.push(`WHEN ${idParam} THEN ${indexParam}::integer`);
       inParts.push(idParam);
     });
@@ -53,7 +99,7 @@ export class TopicRepository {
       END
       WHERE id IN (${inParts.join(', ')}) AND "userId" = $1 AND "deletedAt" IS NULL;
     `;
-    return prisma.$executeRawUnsafe(query, ...params);
+    return tx.$executeRawUnsafe(query, ...params);
   }
 
   async findManyWithFilters(userId: string, questionFilter: any) {
@@ -65,11 +111,24 @@ export class TopicRepository {
       order: true,
       problemUrl: true,
       platform: true,
+      resource: true,
       companyTags: true,
+      patternTags: true,
       isStarred: true,
       notes: true,
+      userId: true,
       topicId: true,
       subTopicId: true,
+      attemptCount: true,
+      lastAttemptedAt: true,
+      nextReviewAt: true,
+      easeFactor: true,
+      intervalDays: true,
+      repetitions: true,
+      lapses: true,
+      lastConfidence: true,
+      timeComplexity: true,
+      spaceComplexity: true,
     };
 
     return prisma.topic.findMany({
@@ -89,17 +148,17 @@ export class TopicRepository {
             title: true,
             order: true,
             topicId: true,
-            questions: { 
+            questions: {
               where: questionFilter,
               orderBy: { order: 'asc' },
-              select: questionSelect
+              select: questionSelect,
             },
           },
         },
-        questions: { 
-          where: questionFilter,
+        questions: {
+          where: { ...questionFilter, subTopicId: null },
           orderBy: { order: 'asc' },
-          select: questionSelect
+          select: questionSelect,
         },
       },
     });
@@ -108,12 +167,15 @@ export class TopicRepository {
   async findManyWithAllQuestions(userId: string) {
     return prisma.topic.findMany({
       where: { userId, deletedAt: null },
+      orderBy: { order: 'asc' },
       include: {
-        questions: { where: { deletedAt: null } },
+        questions: { where: { deletedAt: null, subTopicId: null }, orderBy: { order: 'asc' } },
         subTopics: {
-          include: { questions: { where: { deletedAt: null } } }
-        }
-      }
+          where: { deletedAt: null },
+          orderBy: { order: 'asc' },
+          include: { questions: { where: { deletedAt: null }, orderBy: { order: 'asc' } } },
+        },
+      },
     });
   }
 }

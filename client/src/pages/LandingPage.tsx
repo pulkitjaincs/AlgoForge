@@ -1,166 +1,412 @@
+import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BookOpen, Target, Zap, Users, BarChart3, GripVertical, LayoutDashboard } from 'lucide-react';
 import { Helmet } from 'react-helmet-async';
+import {
+  BookOpen,
+  Target,
+  Zap,
+  Users,
+  BarChart3,
+  GripVertical,
+  LayoutDashboard,
+  Sparkles,
+  Check,
+  Terminal,
+  Compass,
+  Clock,
+  ArrowRight,
+  Code2,
+} from 'lucide-react';
 import { useUser } from '../hooks/useAuth';
+
+type ShowcaseTab = 'workbench' | 'copilot' | 'telemetry';
 
 export default function LandingPage() {
   const { data: user } = useUser();
+  const [activeTab, setActiveTab] = useState<ShowcaseTab>('workbench');
+  const prewarmedRef = useRef(false);
+
+  const prewarmServer = () => {
+    if (prewarmedRef.current) return;
+    prewarmedRef.current = true;
+    fetch('/api/v1/health/live', { method: 'GET', credentials: 'include' }).catch(() => {
+      // Non-blocking warm-up ping
+    });
+  };
 
   return (
     <div className="relative">
       <Helmet>
-        <title>AlgoForge — DSA Preparation Platform</title>
+        <title>AlgoForge — Precision DSA Preparation Studio</title>
       </Helmet>
-      
+
       {/* Hero Section */}
-      <section className="pt-24 pb-32 px-6 relative z-10 max-w-7xl mx-auto text-center">
-        <div className="animate-fade-in space-y-6 max-w-3xl mx-auto">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-brand-primary/10 border border-brand-primary/20 text-brand-primary text-sm font-medium mb-4">
-            <Sparkles className="w-4 h-4" /> The ultimate DSA prep platform
+      <section className="pt-14 pb-20 px-6 relative z-10 max-w-7xl mx-auto">
+        <div className="max-w-3xl mx-auto text-center space-y-6 animate-fade-in">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-brand-primary/10 border border-brand-primary/25 text-brand-primary text-xs font-mono font-semibold">
+            <Terminal className="w-3.5 h-3.5" />
+            <span>PRECISION EDITORIAL DSA STUDIO</span>
           </div>
-          <h1 className="text-5xl md:text-7xl font-extrabold text-text-main tracking-tight leading-[1.1]">
-            Forge your path to <br className="hidden md:block" />
-            <span className="text-gradient">algorithmic mastery</span>
+
+          <h1 className="text-4xl sm:text-6xl font-extrabold text-text-main tracking-tight leading-[1.08]">
+            Forge your path to{' '}
+            <span className="text-brand-primary">algorithmic mastery</span>
           </h1>
-          <p className="text-lg md:text-xl text-text-muted max-w-2xl mx-auto leading-relaxed">
-            Track your progress, identify weak areas, and ace your technical interviews with our intelligent spaced-repetition system.
+
+          <p className="text-base sm:text-lg text-text-muted max-w-2xl mx-auto leading-relaxed">
+            Organize hierarchical problem sheets, schedule SM-2 spaced repetition, inspect cross-platform ratings, and debug with a Socratic AI copilot.
           </p>
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-4 pt-4">
+
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
             {user ? (
-              <Link to="/app/dashboard" className="btn-primary text-lg px-8 py-3 w-full sm:w-auto flex items-center justify-center gap-2">
-                <LayoutDashboard className="w-5 h-5" /> Go to Dashboard
+              <Link
+                to="/app/dashboard"
+                onMouseEnter={prewarmServer}
+                onFocus={prewarmServer}
+                className="btn-primary text-sm px-6 py-3 w-full sm:w-auto"
+              >
+                <LayoutDashboard className="w-4 h-4" />
+                Go to Dashboard
               </Link>
             ) : (
-              <Link to="/register" className="btn-primary text-lg px-8 py-3 w-full sm:w-auto">Start Forging Free</Link>
+              <Link
+                to="/register"
+                onMouseEnter={prewarmServer}
+                onFocus={prewarmServer}
+                className="btn-primary text-sm px-6 py-3 w-full sm:w-auto"
+              >
+                Start Forging Free
+                <ArrowRight className="w-4 h-4" />
+              </Link>
             )}
-            <Link to="/app/discover" className="btn-secondary text-lg px-8 py-3 w-full sm:w-auto flex items-center justify-center gap-2">
-              <BookOpen className="w-5 h-5" /> Explore Sheets
+            <Link
+              to="/discover"
+              onMouseEnter={prewarmServer}
+              onFocus={prewarmServer}
+              className="btn-secondary text-sm px-6 py-3 w-full sm:w-auto"
+            >
+              <Compass className="w-4 h-4" />
+              Explore Sheets
             </Link>
           </div>
         </div>
 
-        {/* Floating Mockup */}
-        <div className="mt-20 relative mx-auto w-full max-w-5xl animate-float">
-          <div className="absolute inset-0 bg-gradient-to-t from-bg-dark via-transparent to-transparent z-10 bottom-[-10px] h-[30%]" style={{top: 'auto'}} />
-          <div className="glass rounded-xl overflow-hidden border border-border-dark shadow-2xl relative z-0">
-             {/* Fake browser header */}
-             <div className="bg-bg-elevated border-b border-border-dark p-3 flex items-center gap-2">
-               <div className="w-3 h-3 rounded-full bg-danger/80" />
-               <div className="w-3 h-3 rounded-full bg-warning/80" />
-               <div className="w-3 h-3 rounded-full bg-success/80" />
-               <div className="mx-auto bg-bg-dark rounded px-4 text-xs text-text-muted py-1 flex-1 max-w-sm text-center">app.algoforge.com</div>
-             </div>
-             {/* Fake app content */}
-             <div className="p-6 md:p-10 bg-bg-dark grid grid-cols-1 md:grid-cols-3 gap-6">
-                <div className="col-span-1 md:col-span-2 space-y-4">
-                  <div className="h-8 w-48 bg-border-dark rounded animate-pulse" />
-                  <div className="card p-4 flex gap-4">
-                     <div className="w-10 h-10 rounded bg-brand-primary/20" />
-                     <div className="space-y-2 flex-1">
-                        <div className="h-4 w-3/4 bg-border-dark rounded" />
-                        <div className="h-3 w-1/2 bg-border-dark/50 rounded" />
-                     </div>
+        {/* Interactive 3-Tab Product Showcase */}
+        <div className="mt-14 mx-auto w-full max-w-5xl surface-card overflow-hidden shadow-xl">
+          <div className="bg-bg-elevated border-b border-border-subtle px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-danger/80" />
+              <span className="w-2.5 h-2.5 rounded-full bg-warning/80" />
+              <span className="w-2.5 h-2.5 rounded-full bg-success/80" />
+              <span className="ml-2 text-xs font-mono text-text-muted">
+                algoforge.studio
+              </span>
+            </div>
+
+            <div
+              className="inline-flex rounded-lg border border-border-subtle bg-bg-surface p-0.5 self-start sm:self-auto"
+              role="tablist"
+              aria-label="Product showcase"
+            >
+              {[
+                { id: 'workbench' as const, label: 'Sheet Workbench' },
+                { id: 'copilot' as const, label: 'Socratic Copilot' },
+                { id: 'telemetry' as const, label: 'Cross-Platform Telemetry' },
+              ].map((tab) => {
+                const active = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                      active
+                        ? tab.id === 'copilot'
+                          ? 'bg-brand-ai/15 text-brand-ai'
+                          : 'bg-brand-primary/15 text-brand-primary'
+                        : 'text-text-muted hover:text-text-main'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="p-5 sm:p-7 bg-bg-canvas min-h-[290px]">
+            {activeTab === 'workbench' && (
+              <div className="space-y-4 animate-fade-in text-left">
+                <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-border-subtle">
+                  <div>
+                    <p className="text-xs font-mono uppercase tracking-wider text-brand-primary">
+                      Hierarchical Sheet
+                    </p>
+                    <h3 className="text-base font-bold text-text-main">
+                      Dynamic Programming & Graphs
+                    </h3>
                   </div>
-                  <div className="card p-4 flex gap-4">
-                     <div className="w-10 h-10 rounded bg-brand-accent/20" />
-                     <div className="space-y-2 flex-1">
-                        <div className="h-4 w-2/3 bg-border-dark rounded" />
-                        <div className="h-3 w-1/3 bg-border-dark/50 rounded" />
-                     </div>
+                  <div className="flex items-center gap-3 text-xs font-mono tabular-nums text-text-muted">
+                    <span>38 / 50 solved</span>
+                    <span className="px-2 py-0.5 rounded bg-brand-primary/12 text-brand-primary font-semibold">
+                      76%
+                    </span>
                   </div>
                 </div>
-                <div className="space-y-4">
-                  <div className="card p-6 aspect-square flex flex-col items-center justify-center gap-2">
-                     <div className="w-24 h-24 rounded-full border-4 border-brand-primary border-t-border-dark" />
-                     <div className="h-4 w-16 bg-border-dark rounded mt-2" />
+
+                <div className="space-y-2">
+                  {[
+                    {
+                      title: 'Longest Increasing Subsequence',
+                      diff: 'Medium',
+                      diffClass: 'badge-medium',
+                      pattern: 'Binary Search + DP',
+                      complexity: 'O(n log n)',
+                      solved: true,
+                    },
+                    {
+                      title: 'Course Schedule II',
+                      diff: 'Medium',
+                      diffClass: 'badge-medium',
+                      pattern: 'Topological Sort',
+                      complexity: 'O(V + E)',
+                      solved: true,
+                    },
+                    {
+                      title: 'Word Ladder II',
+                      diff: 'Hard',
+                      diffClass: 'badge-hard',
+                      pattern: 'BFS + Backtracking',
+                      complexity: 'O(N · L²)',
+                      solved: false,
+                    },
+                  ].map((row) => (
+                    <div
+                      key={row.title}
+                      className="surface-card px-3.5 py-2.5 flex items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span
+                          className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
+                            row.solved
+                              ? 'bg-success border-success text-white'
+                              : 'border-border-strong bg-bg-surface'
+                          }`}
+                        >
+                          {row.solved && <Check className="w-3 h-3" />}
+                        </span>
+                        <span
+                          className={`text-sm font-medium truncate ${
+                            row.solved ? 'line-through text-text-muted' : 'text-text-main'
+                          }`}
+                        >
+                          {row.title}
+                        </span>
+                        <span className="hidden md:inline-block text-[10px] font-medium px-1.5 py-0.5 rounded bg-brand-primary/10 text-brand-primary border border-brand-primary/20">
+                          {row.pattern}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="hidden sm:inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded bg-bg-elevated border border-border-subtle text-text-muted">
+                          <Clock className="w-2.5 h-2.5" />
+                          {row.complexity}
+                        </span>
+                        <span className={`badge ${row.diffClass}`}>{row.diff}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'copilot' && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 animate-fade-in text-left">
+                <div className="surface-card p-4 space-y-2.5">
+                  <div className="flex items-center justify-between text-xs font-mono text-text-muted">
+                    <span className="flex items-center gap-1.5 text-text-main font-semibold">
+                      <Code2 className="w-3.5 h-3.5 text-brand-primary" />
+                      Scratchpad (Python)
+                    </span>
+                    <span>14 lines</span>
+                  </div>
+                  <pre className="p-3 rounded-lg bg-bg-elevated border border-border-subtle text-xs font-mono text-text-main overflow-x-auto leading-relaxed">
+{`def minWindow(s, t):
+  need = Counter(t)
+  l = 0
+  for r, ch in enumerate(s):
+    if need[ch] > 0: missing -= 1
+    # TODO: when should l shrink?`}
+                  </pre>
+                </div>
+
+                <div className="surface-card p-4 border-brand-ai/35 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-brand-ai flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5" />
+                      Level 2 · Invariant & Edge Cases
+                    </span>
+                    <span className="text-[11px] font-mono text-text-muted">Target: O(|s|+|t|)</span>
+                  </div>
+                  <p className="text-xs text-text-main leading-relaxed">
+                    Your window expands until <code className="font-mono">missing == 0</code>, so the shrink loop can safely advance <code className="font-mono">l</code> while keeping validity intact.
+                  </p>
+                  <div className="p-2.5 rounded-lg bg-brand-ai/10 border border-brand-ai/25 text-xs font-medium text-brand-ai">
+                    Thought prompt: What happens to duplicate characters in <code className="font-mono">need[s[l]]</code> when <code className="font-mono">l</code> moves past a character not in <code className="font-mono">t</code>?
                   </div>
                 </div>
-             </div>
+              </div>
+            )}
+
+            {activeTab === 'telemetry' && (
+              <div className="space-y-4 animate-fade-in text-left">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 tabular-nums">
+                  {[
+                    { label: 'Platform Solved', value: '642', sub: 'LC · CF · GFG' },
+                    { label: 'Sheet Solved', value: '184', sub: '72% mastery' },
+                    { label: 'Dual Streak', value: '19d / 11d', sub: 'Solve · Revision' },
+                    { label: 'Readiness Score', value: '84 / 100', sub: 'Peak Form' },
+                  ].map((stat) => (
+                    <div key={stat.label} className="surface-card p-3.5">
+                      <p className="text-xl font-bold text-text-main">{stat.value}</p>
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-text-muted mt-0.5">
+                        {stat.label}
+                      </p>
+                      <p className="text-[11px] font-mono text-brand-primary mt-1">{stat.sub}</p>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="surface-card p-4 flex flex-wrap items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <p className="text-xs font-semibold text-text-main">
+                      14-Day SM-2 Retention Forecast
+                    </p>
+                    <p className="text-xs text-text-muted">
+                      Live SSE background sync keeps platform ratings & review queues up to date.
+                    </p>
+                  </div>
+                  <div className="flex items-end gap-1.5 h-12">
+                    {[4, 7, 3, 9, 5, 6, 2, 8, 4, 3, 5, 2, 4, 3].map((h, idx) => (
+                      <div
+                        key={idx}
+                        className="w-2.5 rounded-t bg-brand-primary/80"
+                        style={{ height: `${h * 4 + 8}px` }}
+                        title={`Day +${idx}: ${h} due`}
+                      />
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </section>
 
-      {/* Features Grid */}
-      <section className="py-24 bg-bg-elevated border-y border-border-dark relative z-10">
+      {/* Capabilities Grid */}
+      <section className="py-16 bg-bg-surface border-y border-border-subtle">
         <div className="max-w-7xl mx-auto px-6">
-          <div className="text-center max-w-2xl mx-auto mb-16">
-            <h2 className="text-3xl md:text-4xl font-bold text-text-main mb-4">Everything you need to succeed</h2>
-            <p className="text-text-muted">Built for software engineers, by software engineers. Stop losing track of what you've studied.</p>
+          <div className="text-center max-w-2xl mx-auto mb-12">
+            <h2 className="text-2xl sm:text-3xl font-bold text-text-main mb-3">
+              Built for deliberate interview prep
+            </h2>
+            <p className="text-sm text-text-muted">
+              Every surface eliminates noise so you spend your energy solving, reflecting, and retaining patterns.
+            </p>
           </div>
-          
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            <FeatureCard 
-              icon={<GripVertical className="text-brand-primary" />}
-              title="Hierarchical Tracking"
-              desc="Organize your curriculum into topics, subtopics, and questions. Drag and drop to reorder anytime."
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            <FeatureCard
+              icon={<GripVertical className="w-5 h-5 text-brand-primary" />}
+              title="Virtualized Hierarchical Sheets"
+              desc="Organize topics, subtopics, and questions with drag-and-drop ordering, pattern tags, and instant Ctrl+K jump."
             />
-            <FeatureCard 
-              icon={<BarChart3 className="text-brand-accent" />}
-              title="Deep Analytics"
-              desc="Visualize your progress with activity heatmaps, topic mastery radar charts, and weekly velocity metrics."
+            <FeatureCard
+              icon={<Zap className="w-5 h-5 text-warning" />}
+              title="SM-2 Spaced Repetition"
+              desc="Adaptive ease factors, lapse tracking, hint penalties, and 14-day workload forecasts keep solved patterns fresh."
             />
-            <FeatureCard 
-              icon={<Zap className="text-warning" />}
-              title="Spaced Repetition"
-              desc="Our SM-2 based algorithm schedules questions for review right when you're about to forget them."
+            <FeatureCard
+              icon={<Sparkles className="w-5 h-5 text-brand-ai" />}
+              title="Socratic AI Studio"
+              desc="Two-pane practice workspace with scratchpad code wired directly to multi-turn hints and adaptive study roadmaps."
             />
-            <FeatureCard 
-              icon={<Target className="text-success" />}
-              title="Targeted Practice"
-              desc="Get daily practice plans automatically generated to focus on your weak areas and upcoming reviews."
+            <FeatureCard
+              icon={<BarChart3 className="w-5 h-5 text-success" />}
+              title="Cross-Platform Telemetry"
+              desc="Sync LeetCode, Codeforces, CodeChef, GFG, AtCoder, and GitHub via background jobs and live SSE updates."
             />
-            <FeatureCard 
-              icon={<Users className="text-indigo-500" />}
-              title="Study Groups"
-              desc="Create study groups with your friends, share invite codes, and compete on weekly leaderboards."
+            <FeatureCard
+              icon={<Target className="w-5 h-5 text-brand-primary" />}
+              title="Weak-Spot Diagnostics"
+              desc="Identify decaying algorithmic patterns, compute interview readiness, and launch targeted 3-problem drills."
             />
-            <FeatureCard 
-              icon={<BookOpen className="text-pink-500" />}
-              title="Public Templates"
-              desc="Publish your sheet as a public template, or browse curated sheets created by the community."
+            <FeatureCard
+              icon={<Users className="w-5 h-5 text-brand-ai" />}
+              title="Study Groups & Mock Sprints"
+              desc="Compete on weighted multi-platform leaderboards, weekly challenges, and real-time WebSocket study rooms."
             />
           </div>
         </div>
       </section>
 
-      {/* Stats / Final CTA */}
-      <section className="py-24 px-6 relative z-10 text-center max-w-4xl mx-auto">
-        <h2 className="text-3xl md:text-5xl font-bold text-text-main mb-6">Ready to crush your interviews?</h2>
-        <p className="text-xl text-text-muted mb-10">Join the platform that helps you study smarter, not harder.</p>
-        {user ? (
-          <Link to="/app/dashboard" className="btn-primary text-lg px-10 py-4 inline-flex items-center gap-2">
-            Go to Dashboard <Zap className="w-5 h-5" />
+      {/* Final CTA */}
+      <section className="py-20 px-6 text-center max-w-3xl mx-auto space-y-5">
+        <h2 className="text-3xl font-bold text-text-main">
+          Ready to build lasting algorithmic recall?
+        </h2>
+        <p className="text-sm sm:text-base text-text-muted">
+          Clone community sheets or start your own curriculum in seconds.
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+          {user ? (
+            <Link
+              to="/app/dashboard"
+              onMouseEnter={prewarmServer}
+              onFocus={prewarmServer}
+              className="btn-primary px-6 py-3"
+            >
+              Open Workspace
+              <ArrowRight className="w-4 h-4" />
+            </Link>
+          ) : (
+            <Link
+              to="/register"
+              onMouseEnter={prewarmServer}
+              onFocus={prewarmServer}
+              className="btn-primary px-6 py-3"
+            >
+              Create Free Account
+              <ArrowRight className="w-4 h-4" />
+            </Link>
+          )}
+          <Link to="/discover" className="btn-secondary px-6 py-3">
+            <BookOpen className="w-4 h-4" />
+            Browse Public Sheets
           </Link>
-        ) : (
-          <Link to="/register" className="btn-primary text-lg px-10 py-4 inline-flex items-center gap-2">
-            Get Started For Free <Zap className="w-5 h-5" />
-          </Link>
-        )}
+        </div>
       </section>
     </div>
   );
 }
 
-function Sparkles({ className }: { className?: string }) {
+function FeatureCard({
+  icon,
+  title,
+  desc,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  desc: string;
+}) {
   return (
-    <svg className={className} xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/>
-      <path d="M5 3v4"/>
-      <path d="M19 17v4"/>
-      <path d="M3 5h4"/>
-      <path d="M17 19h4"/>
-    </svg>
-  );
-}
-
-function FeatureCard({ icon, title, desc }: { icon: React.ReactNode, title: string, desc: string }) {
-  return (
-    <div className="card card-hover p-6">
-      <div className="w-12 h-12 rounded-xl bg-bg-dark border border-border-dark flex items-center justify-center mb-4">
+    <div className="surface-card card-hover p-5">
+      <div className="w-10 h-10 rounded-lg bg-bg-elevated border border-border-subtle flex items-center justify-center mb-3.5">
         {icon}
       </div>
-      <h3 className="text-lg font-bold text-text-main mb-2">{title}</h3>
-      <p className="text-sm text-text-muted leading-relaxed">{desc}</p>
+      <h3 className="text-base font-bold text-text-main mb-1.5">{title}</h3>
+      <p className="text-xs text-text-muted leading-relaxed">{desc}</p>
     </div>
   );
 }

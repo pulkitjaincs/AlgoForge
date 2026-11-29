@@ -2,7 +2,12 @@ import { Router } from 'express';
 import * as subtopicController from '../controllers/subtopic.controller.js';
 import { validate } from '../middleware/validate.js';
 import { protect } from '../middleware/auth.js';
-import { createSubTopicSchema, updateSubTopicSchema, reorderSubTopicsSchema } from '@algoforge/shared';
+import {
+  createSubTopicSchema,
+  updateSubTopicSchema,
+  reorderSubTopicsSchema,
+  subTopicIdParamSchema,
+} from '@algoforge/shared';
 
 const router = Router({ mergeParams: true });
 
@@ -13,7 +18,7 @@ router.route('/topics/:topicId/subtopics/reorder')
 
 router.put('/topics/:topicId/subtopics/:subTopicId', protect, validate(updateSubTopicSchema), subtopicController.update);
 router.put('/subtopics/:subTopicId', protect, validate(updateSubTopicSchema), subtopicController.update);
-router.delete('/topics/:topicId/subtopics/:subTopicId', protect, subtopicController.remove);
-router.delete('/subtopics/:subTopicId', protect, subtopicController.remove);
+router.delete('/topics/:topicId/subtopics/:subTopicId', protect, validate(subTopicIdParamSchema), subtopicController.remove);
+router.delete('/subtopics/:subTopicId', protect, validate(subTopicIdParamSchema), subtopicController.remove);
 
 export default router;

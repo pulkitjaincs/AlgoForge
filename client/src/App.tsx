@@ -19,6 +19,7 @@ const NotFoundPage = React.lazy(() => import('./pages/NotFoundPage'));
 
 const DiscoverSheetsPage = React.lazy(() => import('./pages/DiscoverSheetsPage'));
 const GroupsPage = React.lazy(() => import('./pages/GroupsPage'));
+const StudyRoomPage = React.lazy(() => import('./pages/StudyRoomPage'));
 const PublicProfilePage = React.lazy(() => import('./pages/PublicProfilePage'));
 const TrashPage = React.lazy(() => import('./pages/TrashPage'));
 const IntegrationsPage = React.lazy(() => import('./pages/IntegrationsPage'));
@@ -30,16 +31,24 @@ const LandingLayout = React.lazy(() => import('./layouts/LandingLayout'));
 export default function App() {
   return (
     <>
-      <Toaster position="top-right" />
+      <Toaster position="top-right" richColors closeButton />
       <ErrorBoundary>
         <Suspense fallback={<LoadingSpinner fullScreen />}>
           <Routes>
-            {/* Public Landing */}
+            {/* Public Landing & Public Discover */}
             <Route element={<LandingLayout />}>
-               <Route path="/" element={<LandingPage />} />
+              <Route path="/" element={<LandingPage />} />
+              <Route
+                path="/discover"
+                element={
+                  <div className="max-w-7xl mx-auto px-4 md:px-6 py-6">
+                    <DiscoverSheetsPage />
+                  </div>
+                }
+              />
             </Route>
 
-            {/* Public Routes */}
+            {/* Auth Routes */}
             <Route element={<AuthLayout />}>
               <Route path="/login" element={<LoginPage />} />
               <Route path="/register" element={<RegisterPage />} />
@@ -61,6 +70,7 @@ export default function App() {
                 <Route path="profile" element={<ProfilePage />} />
                 <Route path="discover" element={<DiscoverSheetsPage />} />
                 <Route path="groups" element={<GroupsPage />} />
+                <Route path="rooms/:roomId" element={<StudyRoomPage />} />
                 <Route path="trash" element={<TrashPage />} />
                 <Route path="settings" element={<SettingsPage />} />
                 <Route path="integrations" element={<IntegrationsPage />} />

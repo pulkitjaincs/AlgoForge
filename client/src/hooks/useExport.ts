@@ -1,15 +1,30 @@
-import { useMutation } from '@tanstack/react-query';
-import { apiClient } from '../api/client';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { exportApi } from '../api/export';
+import { ExportFormat, ExportRequestInput } from '@algoforge/shared';
 import { toast } from 'sonner';
 
 export const useRequestExport = () => {
+  const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => apiClient.post('/export'),
+    mutationFn: (data?: ExportRequestInput | void) =>
+      exportApi.requestExport(data || undefined),
     onSuccess: () => {
-      toast.success("Export is being generated — you'll get a notification when it's ready");
+      queryClient.invalidateQueries({ queryKey: ['jobs'] });
+      toast.success("Export queued — you'll get a live download prompt when ready");
     },
-    onError: (err: any) => {
-      toast.error(err.response?.data?.error || 'Failed to start export');
-    }
+  });
+};
+
+export const useDownloadExport = () => {
+  return useMutation({
+    mutationFn: ({
+      exportId,
+      fileName,
+      format,
+    }: {
+      exportId?: string;
+      fileName?: string;
+      format?: ExportFormat;
+    }) => exportApi.downloadExport(exportId, fileName, format),
   });
 };

@@ -1,18 +1,24 @@
-import { apiClient as api } from './client';
+import { apiClient } from './client';
+
+export interface NotificationItem {
+  id: string;
+  title: string;
+  message: string;
+  type: 'info' | 'success' | 'warning' | 'error' | string;
+  link?: string | null;
+  isRead: boolean;
+  createdAt: string;
+}
+
+export interface NotificationsResponse {
+  notifications: NotificationItem[];
+  unreadCount: number;
+}
 
 export const notificationsApi = {
-  getAll: async () => {
-    const { data } = await api.get('/notifications');
-    return data;
-  },
-  
-  markAsRead: async (notificationIds: string[]) => {
-    const { data } = await api.post('/notifications/read', { notificationIds });
-    return data;
-  },
-
-  markAllAsRead: async () => {
-    const { data } = await api.post('/notifications/read-all');
-    return data;
-  }
+  getAll: (): Promise<NotificationsResponse> => apiClient.get('/notifications'),
+  markAsRead: (notificationIds: string[]): Promise<{ success?: boolean }> =>
+    apiClient.post('/notifications/read', { notificationIds }),
+  markAllAsRead: (): Promise<{ success?: boolean }> =>
+    apiClient.post('/notifications/read-all'),
 };

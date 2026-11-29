@@ -9,6 +9,7 @@ import {
   SheetActionDiff,
   SheetAgentApplyInput,
   GeneratedTopic,
+  sheetActionDiffSchema,
 } from '@algoforge/shared';
 import { logger } from '../utils/logger.js';
 
@@ -18,7 +19,6 @@ export const planSheetAction = async (
 ): Promise<SheetActionDiff> => {
   const { prompt, targetCount = 20, topicFocus, difficulty } = input;
 
-  // Retrieve current user topics summary
   const currentTopics = await prisma.topic.findMany({
     where: { userId, deletedAt: null },
     include: {
@@ -39,10 +39,7 @@ export const planSheetAction = async (
   });
 
   const topicSummaries = currentTopics.map((t) => {
-    const allQs = [
-      ...t.questions,
-      ...t.subTopics.flatMap((st) => st.questions),
-    ];
+    const allQs = [...t.questions, ...t.subTopics.flatMap((st) => st.questions)];
     return {
       id: t.id,
       title: t.title,
@@ -52,7 +49,6 @@ export const planSheetAction = async (
     };
   });
 
-  // If Gemini API is available, generate agentic diff
   if (env.GEMINI_API_KEY && env.GEMINI_MODEL) {
     try {
       return await generateLLMActionPlan({
@@ -67,7 +63,6 @@ export const planSheetAction = async (
     }
   }
 
-  // Fallback: Heuristic curriculum engine
   return generateHeuristicActionPlan({
     prompt,
     targetCount,
@@ -94,30 +89,30 @@ const generateLLMActionPlan = async (context: {
 Analyze the user's natural language command and their current sheet topics.
 Generate a structured Action Diff conforming strictly to this JSON format:
 {
-  "summary": string (concise explanation of actions planned, max 2 sentences),
+  "summary": string,
   "addedTopics": array of {
-    "title": string (topic title, e.g. "Dynamic Programming", "Trees & Graphs"),
+    "title": string,
     "description": optional string,
+    "questions": optional array of question objects,
     "subtopics": array of {
-      "title": string (e.g. "0/1 Knapsack", "Lowest Common Ancestor"),
+      "title": string,
       "questions": array of {
-        "title": string (Real canonical LeetCode problem title, e.g. "Trapping Rain Water", "Course Schedule II"),
+        "title": string,
         "difficulty": "Basic" | "Easy" | "Medium" | "Hard",
-        "problemUrl": string (Valid leetcode.com/problems/... URL),
-        "platform": "leetcode" | "geeksforgeeks" | "codechef",
-        "companyTags": array of strings (e.g. ["Google", "Amazon", "Meta"])
+        "problemUrl": string,
+        "platform": "leetcode" | "gfg" | "codeforces" | "atcoder" | "codechef" | "other",
+        "companyTags": array of strings,
+        "patternTags": optional array of strings
       }
     }
   },
-  "removedQuestionIds": array of strings (IDs of existing questions from the provided context that should be pruned/removed based on user instructions, or empty array),
-  "reorderedTopicIds": array of strings (ordered topic IDs if the user asked to reorder topics, or empty array)
+  "removedQuestionIds": array of strings,
+  "reorderedTopicIds": array of strings
 }
 
 RULES:
 1. Always generate authentic canonical DSA problems with real URLs.
-2. If the user asks for a company or job description (e.g. "Amazon SDE-1" or JD text), curate high-frequency problems for that target.
-3. If the user asks to prune or remove solved questions or easy questions, populate "removedQuestionIds" with matching IDs from the current sheet context.
-4. Total questions across addedTopics should be approximately ${context.targetCount} problems unless the user explicitly requested otherwise.
+2. Total questions across addedTopics should be approximately ${context.targetCount} problems unless explicitly requested otherwise.
 Return ONLY valid JSON.`;
 
   const userPayload = {
@@ -134,39 +129,50 @@ Return ONLY valid JSON.`;
     })),
   };
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${env.GEMINI_MODEL}:generateContent?key=${env.GEMINI_API_KEY}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [
-          {
-            role: 'user',
-            parts: [{ text: `${systemPrompt}\n\nUser Request & Context:\n${JSON.stringify(userPayload, null, 2)}` }],
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 15_000);
+
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${env.GEMINI_MODEL}:generateContent?key=${env.GEMINI_API_KEY}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: `${systemPrompt}\n\nUser Request & Context:\n${JSON.stringify(userPayload, null, 2)}`,
+                },
+              ],
+            },
+          ],
+          generationConfig: {
+            responseMimeType: 'application/json',
+            temperature: 0.3,
           },
-        ],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          temperature: 0.3,
-        },
-      }),
+        }),
+        signal: controller.signal,
+      }
+    );
+
+    if (!res.ok) {
+      throw new Error(`Gemini Sheet Agent responded with status ${res.status}`);
     }
-  );
 
-  const json: any = await res.json();
-  const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!rawText) {
-    throw new Error('Empty response from Gemini Sheet Agent');
+    const json: any = await res.json();
+    const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!rawText) {
+      throw new Error('Empty response from Gemini Sheet Agent');
+    }
+
+    const parsed = sheetActionDiffSchema.parse(JSON.parse(rawText));
+    return parsed;
+  } finally {
+    clearTimeout(timeoutId);
   }
-
-  const parsed = JSON.parse(rawText) as SheetActionDiff;
-  return {
-    summary: parsed.summary || 'Curriculum generated according to requirements.',
-    addedTopics: parsed.addedTopics || [],
-    removedQuestionIds: parsed.removedQuestionIds || [],
-    reorderedTopicIds: parsed.reorderedTopicIds || [],
-  };
 };
 
 const generateHeuristicActionPlan = (context: {
@@ -184,7 +190,6 @@ const generateHeuristicActionPlan = (context: {
 }): SheetActionDiff => {
   const lowerPrompt = context.prompt.toLowerCase();
 
-  // Check if user requested pruning solved
   const removedQuestionIds: string[] = [];
   if (lowerPrompt.includes('prune') || lowerPrompt.includes('remove solved') || lowerPrompt.includes('clean')) {
     for (const t of context.currentTopics) {
@@ -196,7 +201,6 @@ const generateHeuristicActionPlan = (context: {
     }
   }
 
-  // Canonical problems bank
   const canonicalTopics: GeneratedTopic[] = [
     {
       title: 'Arrays & Two Pointers',
@@ -211,6 +215,7 @@ const generateHeuristicActionPlan = (context: {
               problemUrl: 'https://leetcode.com/problems/two-sum/',
               platform: 'leetcode',
               companyTags: ['Amazon', 'Google', 'Meta'],
+              patternTags: ['Hash Map', 'Two Pointers'],
             },
             {
               title: '3Sum',
@@ -218,6 +223,7 @@ const generateHeuristicActionPlan = (context: {
               problemUrl: 'https://leetcode.com/problems/3sum/',
               platform: 'leetcode',
               companyTags: ['Amazon', 'Meta'],
+              patternTags: ['Two Pointers', 'Sorting'],
             },
             {
               title: 'Container With Most Water',
@@ -225,6 +231,7 @@ const generateHeuristicActionPlan = (context: {
               problemUrl: 'https://leetcode.com/problems/container-with-most-water/',
               platform: 'leetcode',
               companyTags: ['Google', 'Amazon'],
+              patternTags: ['Two Pointers', 'Greedy'],
             },
             {
               title: 'Trapping Rain Water',
@@ -232,6 +239,7 @@ const generateHeuristicActionPlan = (context: {
               problemUrl: 'https://leetcode.com/problems/trapping-rain-water/',
               platform: 'leetcode',
               companyTags: ['Amazon', 'Google', 'Goldman Sachs'],
+              patternTags: ['Two Pointers', 'Monotonic Stack'],
             },
           ],
         },
@@ -250,6 +258,7 @@ const generateHeuristicActionPlan = (context: {
               problemUrl: 'https://leetcode.com/problems/maximum-depth-of-binary-tree/',
               platform: 'leetcode',
               companyTags: ['Amazon', 'Microsoft'],
+              patternTags: ['DFS', 'Trees'],
             },
             {
               title: 'Lowest Common Ancestor of a Binary Tree',
@@ -257,6 +266,7 @@ const generateHeuristicActionPlan = (context: {
               problemUrl: 'https://leetcode.com/problems/lowest-common-ancestor-of-a-binary-tree/',
               platform: 'leetcode',
               companyTags: ['Meta', 'Amazon'],
+              patternTags: ['DFS', 'Trees'],
             },
             {
               title: 'Binary Tree Maximum Path Sum',
@@ -264,6 +274,7 @@ const generateHeuristicActionPlan = (context: {
               problemUrl: 'https://leetcode.com/problems/binary-tree-maximum-path-sum/',
               platform: 'leetcode',
               companyTags: ['Google', 'Meta', 'Amazon'],
+              patternTags: ['Tree DP', 'DFS'],
             },
             {
               title: 'Course Schedule II',
@@ -271,6 +282,7 @@ const generateHeuristicActionPlan = (context: {
               problemUrl: 'https://leetcode.com/problems/course-schedule-ii/',
               platform: 'leetcode',
               companyTags: ['Google', 'Uber', 'Amazon'],
+              patternTags: ['Topological Sort', 'BFS'],
             },
           ],
         },
@@ -289,6 +301,7 @@ const generateHeuristicActionPlan = (context: {
               problemUrl: 'https://leetcode.com/problems/climbing-stairs/',
               platform: 'leetcode',
               companyTags: ['Amazon', 'Google'],
+              patternTags: ['1D DP'],
             },
             {
               title: 'Coin Change',
@@ -296,6 +309,7 @@ const generateHeuristicActionPlan = (context: {
               problemUrl: 'https://leetcode.com/problems/coin-change/',
               platform: 'leetcode',
               companyTags: ['Amazon', 'Microsoft', 'Bloomberg'],
+              patternTags: ['Unbounded Knapsack', 'DP'],
             },
             {
               title: 'Longest Increasing Subsequence',
@@ -303,6 +317,7 @@ const generateHeuristicActionPlan = (context: {
               problemUrl: 'https://leetcode.com/problems/longest-increasing-subsequence/',
               platform: 'leetcode',
               companyTags: ['Google', 'Meta'],
+              patternTags: ['LIS', 'Binary Search'],
             },
             {
               title: 'Word Break',
@@ -310,6 +325,7 @@ const generateHeuristicActionPlan = (context: {
               problemUrl: 'https://leetcode.com/problems/word-break/',
               platform: 'leetcode',
               companyTags: ['Amazon', 'Meta'],
+              patternTags: ['String DP', 'Trie'],
             },
           ],
         },
@@ -317,41 +333,67 @@ const generateHeuristicActionPlan = (context: {
     },
   ];
 
+  const totalCount = canonicalTopics.flatMap((t) => t.subtopics.flatMap((st) => st.questions)).length;
+
   return {
-    summary: `Curated ${canonicalTopics.length} core DSA topics (${canonicalTopics.flatMap((t) => t.subtopics.flatMap((st) => st.questions)).length} problems) tailored to ${context.prompt}.${removedQuestionIds.length > 0 ? ` Marked ${removedQuestionIds.length} solved problems for pruning.` : ''}`,
+    summary: `Curated ${canonicalTopics.length} core DSA topics (${totalCount} problems) tailored to ${context.prompt}.${removedQuestionIds.length > 0 ? ` Marked ${removedQuestionIds.length} solved problems for pruning.` : ''}`,
     addedTopics: canonicalTopics,
     removedQuestionIds,
     reorderedTopicIds: [],
   };
 };
 
-export const applySheetAction = async (
-  userId: string,
-  input: SheetAgentApplyInput
-) => {
+export const applySheetAction = async (userId: string, input: SheetAgentApplyInput) => {
   const { diff, destination, sheetTitle, sheetDescription, isPublic } = input;
 
-  // Case 1: Save as New Public/Community Sheet
+  // Case 1: Save as New Public/Community Sheet (enforce publishSheet guards)
   if (destination === 'sheet') {
-    const title = sheetTitle || `Curated Sheet (${new Date().toLocaleDateString()})`;
-    const description = sheetDescription || diff.summary || 'AI-curated DSA curriculum';
+    const addedTopics = diff.addedTopics || [];
+    if (addedTopics.length === 0) {
+      throw new AppError('Cannot publish an empty sheet', 400);
+    }
+    if (addedTopics.length > 100) {
+      throw new AppError('Sheet exceeds maximum allowed topics (100)', 400);
+    }
 
-    const normalizedTopics = (diff.addedTopics || []).map((t) => {
+    let totalQuestions = 0;
+    const normalizedTopics = addedTopics.map((t) => {
       const subList = t.subtopics || (t as any).subTopics || [];
+      const topQuestions = t.questions || [];
+      totalQuestions += topQuestions.length;
+      for (const sub of subList) {
+        totalQuestions += sub.questions?.length || 0;
+      }
       return {
         title: t.title,
         description: t.description || '',
+        questions: topQuestions,
         subtopics: subList,
         subTopics: subList,
       };
     });
+
+    if (totalQuestions === 0) {
+      throw new AppError('Cannot publish a sheet with zero questions', 400);
+    }
+    if (totalQuestions > 1000) {
+      throw new AppError('Sheet exceeds maximum allowed questions (1000)', 400);
+    }
+
+    const serialized = JSON.stringify(normalizedTopics);
+    if (Buffer.byteLength(serialized, 'utf8') > 2 * 1024 * 1024) {
+      throw new AppError('Sheet data payload exceeds 2MB limit', 400);
+    }
+
+    const title = sheetTitle?.trim() || `Curated Sheet (${new Date().toLocaleDateString()})`;
+    const description = sheetDescription || diff.summary || 'AI-curated DSA curriculum';
 
     const sheet = await sheetRepository.create({
       title,
       description,
       isPublic: isPublic ?? true,
       author: { connect: { id: userId } },
-      topics: normalizedTopics as any,
+      topics: JSON.parse(serialized),
     });
 
     return {
@@ -361,39 +403,37 @@ export const applySheetAction = async (
     };
   }
 
-  // Case 2 & 3: Workspace Commit (Append or Replace)
+  // Case 2 & 3: Workspace Commit (Append or Replace) — completely atomic
   await prisma.$transaction(async (tx) => {
-    // If Replace, complete soft-deletion on topics, subtopics, and questions
     if (destination === 'replace') {
+      const deletedAt = new Date();
       await tx.topic.updateMany({
         where: { userId, deletedAt: null },
-        data: { deletedAt: new Date() },
+        data: { deletedAt },
       });
       await tx.subTopic.updateMany({
         where: { topic: { userId }, deletedAt: null },
-        data: { deletedAt: new Date() },
+        data: { deletedAt },
       });
       await tx.question.updateMany({
         where: {
-          OR: [{ topic: { userId } }, { subTopic: { topic: { userId } } }],
+          OR: [{ userId }, { topic: { userId } }, { subTopic: { topic: { userId } } }],
           deletedAt: null,
         },
-        data: { deletedAt: new Date() },
+        data: { deletedAt },
       });
     }
 
-    // Remove explicitly requested questions
     if (diff.removedQuestionIds && diff.removedQuestionIds.length > 0) {
       await tx.question.updateMany({
         where: {
           id: { in: diff.removedQuestionIds },
-          OR: [{ topic: { userId } }, { subTopic: { topic: { userId } } }],
+          OR: [{ userId }, { topic: { userId } }, { subTopic: { topic: { userId } } }],
         },
         data: { deletedAt: new Date() },
       });
     }
 
-    // Determine starting order for new topics
     const currentCount = await tx.topic.count({ where: { userId, deletedAt: null } });
     let globalOrder = destination === 'replace' ? 0 : currentCount;
 
@@ -432,6 +472,9 @@ export const applySheetAction = async (
                 platform: q.platform || 'leetcode',
                 resource: '#',
                 companyTags: q.companyTags || [],
+                patternTags: q.patternTags || [],
+                notes: q.notes || '',
+                userId,
                 topicId: topic.id,
                 subTopicId: subTopic.id,
               })),
@@ -439,19 +482,43 @@ export const applySheetAction = async (
           }
         }
       }
+
+      if (topicData.questions && topicData.questions.length > 0) {
+        await tx.question.createMany({
+          data: topicData.questions.map((q: any, qIdx: number) => ({
+            title: q.title,
+            difficulty: q.difficulty || 'Medium',
+            order: qIdx,
+            problemUrl: q.problemUrl || '#',
+            platform: q.platform || 'leetcode',
+            resource: '#',
+            companyTags: q.companyTags || [],
+            patternTags: q.patternTags || [],
+            notes: q.notes || '',
+            userId,
+            topicId: topic.id,
+            subTopicId: null,
+          })),
+        });
+      }
+    }
+
+    if (diff.reorderedTopicIds && diff.reorderedTopicIds.length > 0) {
+      await topicRepository.reorder(userId, diff.reorderedTopicIds, tx as any);
     }
   });
 
-  if (diff.reorderedTopicIds && diff.reorderedTopicIds.length > 0) {
-    await topicRepository.reorder(userId, diff.reorderedTopicIds);
-  }
-
-  await cache.invalidateTag(`user:${userId}:topics`);
-  await cache.invalidateTag(`user:${userId}:analytics`);
-  await cache.invalidateTag(`user:${userId}:review`);
+  await Promise.all([
+    cache.invalidateTag(`user:${userId}:topics`),
+    cache.invalidateTag(`user:${userId}:analytics`),
+    cache.invalidateTag(`user:${userId}:review`),
+  ]);
 
   return {
     success: true,
-    message: destination === 'replace' ? 'Active workspace replaced with new curriculum' : 'Applied changes to active workspace',
+    message:
+      destination === 'replace'
+        ? 'Active workspace replaced with new curriculum'
+        : 'Applied changes to active workspace',
   };
 };

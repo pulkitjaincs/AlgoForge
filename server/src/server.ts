@@ -1,48 +1,69 @@
 import 'dotenv/config';
+import * as Sentry from '@sentry/node';
+import { nodeProfilingIntegration } from '@sentry/profiling-node';
 import app from './app.js';
 import { env } from './config/env.js';
 import { logger } from './utils/logger.js';
-import { prisma } from './config/database.js';
+import { prisma, pool } from './config/database.js';
 import { redis } from './config/redis.js';
-import './workers/index.js';
+import { startWorkers, closeWorkersAndQueues } from './workers/index.js';
+import { initStudyRoomWebSocket } from './ws/rooms.js';
+import { eventService } from './services/event.service.js';
 
-import * as Sentry from '@sentry/node';
-import { nodeProfilingIntegration } from '@sentry/profiling-node';
-
-Sentry.init({
-  dsn: env.SENTRY_DSN || "",
-  integrations: [
-    nodeProfilingIntegration(),
-  ],
-  tracesSampleRate: env.NODE_ENV === 'production' ? 0.1 : 1.0,
-  profilesSampleRate: env.NODE_ENV === 'production' ? 0.1 : 1.0,
-});
+if (env.SENTRY_DSN) {
+  Sentry.init({
+    dsn: env.SENTRY_DSN,
+    integrations: [nodeProfilingIntegration()],
+    tracesSampleRate: env.NODE_ENV === 'production' ? 0.1 : 1.0,
+    profilesSampleRate: env.NODE_ENV === 'production' ? 0.1 : 1.0,
+  });
+}
 
 const startServer = async () => {
-    try {
-        await prisma.$connect();
-        logger.info('✅ Database connected');
-    } catch (error) {
-        logger.error({ error }, '❌ Database connection failed');
-        process.exit(1);
-    }
+  // Bind port immediately for fast Render health/cold-start detection
+  const server = app.listen(env.PORT, '0.0.0.0', () => {
+    logger.info(`🚀 Server running at http://0.0.0.0:${env.PORT}`);
+  });
 
-    const server = app.listen(env.PORT, '0.0.0.0', () => {
-        logger.info(`🚀 Server running at http://0.0.0.0:${env.PORT}`);
+  const wsRooms = initStudyRoomWebSocket(server);
+
+  try {
+    await prisma.$connect();
+    logger.info('✅ Database connected');
+  } catch (error) {
+    logger.error({ error }, '❌ Database connection failed');
+    process.exit(1);
+  }
+
+  if (env.ENABLE_INLINE_WORKER !== 'false') {
+    await startWorkers().catch((err) => {
+      logger.error({ err }, 'Failed starting inline BullMQ workers');
     });
+  } else {
+    logger.info('Inline BullMQ worker disabled (ENABLE_INLINE_WORKER=false)');
+  }
 
-    const shutdown = async (signal: string) => {
-        logger.info(`${signal} received. Shutting down gracefully...`);
-        server.close(async () => {
-            await prisma.$disconnect();
-            if (redis) await redis.quit();
-            process.exit(0);
-        });
-        setTimeout(() => process.exit(1), 10_000);
-    };
+  let shuttingDown = false;
+  const shutdown = async (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    logger.info(`${signal} received. Shutting down gracefully...`);
 
-    process.on('SIGTERM', () => shutdown('SIGTERM'));
-    process.on('SIGINT', () => shutdown('SIGINT'));
+    const forceTimer = setTimeout(() => process.exit(1), 10_000);
+    forceTimer.unref?.();
+
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await wsRooms.close().catch(() => {});
+    await eventService.close().catch(() => {});
+    await closeWorkersAndQueues().catch(() => {});
+    await prisma.$disconnect().catch(() => {});
+    await pool.end().catch(() => {});
+    if (redis) await redis.quit().catch(() => {});
+    process.exit(0);
+  };
+
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+  process.on('SIGINT', () => void shutdown('SIGINT'));
 };
 
-startServer();
+void startServer();

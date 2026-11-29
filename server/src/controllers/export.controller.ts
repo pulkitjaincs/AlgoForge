@@ -1,30 +1,29 @@
 import { Request, Response } from 'express';
-import { backgroundQueue } from '../workers/queues.js';
-import { cache } from '../utils/cache.js';
-import { AppError } from '../utils/AppError.js';
+import * as exportService from '../services/export.service.js';
 
 export const requestExport = async (req: Request, res: Response) => {
-  if (!backgroundQueue) {
-    throw new AppError('Background processing unavailable', 503);
-  }
+  const result = await exportService.requestExport(req.user!.id, req.body);
+  res.status(202).json({ success: true, data: result });
+};
 
-  await backgroundQueue.add('data-export', { userId: req.user!.id }, {
-    attempts: 3,
-    backoff: { type: 'exponential', delay: 1000 }
-  });
-
-  res.status(202).json({ success: true, message: 'Export generation started in background' });
+export const listExports = async (req: Request, res: Response) => {
+  const exports = await exportService.listExports(req.user!.id);
+  res.status(200).json({ success: true, data: exports });
 };
 
 export const downloadExport = async (req: Request, res: Response) => {
-  const cacheKey = `export:${req.user!.id}`;
-  const data = await cache.get(cacheKey);
+  const { buffer, fileName, contentType } = await exportService.downloadLatestExport(req.user!.id);
+  res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+  res.setHeader('Content-Type', contentType);
+  res.status(200).send(buffer);
+};
 
-  if (!data) {
-    throw new AppError('Export not found or expired', 404);
-  }
-
-  res.setHeader('Content-Disposition', 'attachment; filename=algoforge-export.json');
-  res.setHeader('Content-Type', 'application/json');
-  res.status(200).send(JSON.stringify(data, null, 2));
+export const downloadExportById = async (req: Request, res: Response) => {
+  const { buffer, fileName, contentType } = await exportService.downloadExportById(
+    req.user!.id,
+    req.params.id as string
+  );
+  res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+  res.setHeader('Content-Type', contentType);
+  res.status(200).send(buffer);
 };

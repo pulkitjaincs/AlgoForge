@@ -1,4 +1,4 @@
-import React, { Component, ErrorInfo, ReactNode } from 'react';
+import { Component, ErrorInfo, ReactNode } from 'react';
 import { AlertTriangle, RefreshCcw } from 'lucide-react';
 
 interface Props {
@@ -31,27 +31,28 @@ export class ErrorBoundary extends Component<Props, State> {
   public render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen flex items-center justify-center bg-bg-main p-4">
-          <div className="glass max-w-md w-full p-8 rounded-2xl border-danger/20 text-center space-y-6">
-            <div className="w-16 h-16 bg-danger/10 text-danger rounded-full flex items-center justify-center mx-auto">
-              <AlertTriangle className="w-8 h-8" />
+        <div className="min-h-screen flex items-center justify-center bg-bg-canvas p-4">
+          <div className="surface-card max-w-md w-full p-8 border-danger/30 text-center space-y-6">
+            <div className="w-14 h-14 bg-danger/10 text-danger rounded-full flex items-center justify-center mx-auto">
+              <AlertTriangle className="w-7 h-7" />
             </div>
             <div className="space-y-2">
-              <h2 className="text-2xl font-bold text-text-main">Something went wrong</h2>
-              <p className="text-text-muted">
-                An unexpected error occurred in the application. Our team has been notified.
+              <h2 className="text-xl font-bold text-text-main">Something went wrong</h2>
+              <p className="text-sm text-text-muted">
+                An unexpected error occurred in the application. Please reload to continue.
               </p>
             </div>
-            {process.env.NODE_ENV === 'development' && this.state.error && (
-              <div className="bg-bg-dark p-4 rounded-lg border border-border-dark text-left overflow-auto max-h-40">
+            {import.meta.env.DEV && this.state.error && (
+              <div className="bg-bg-elevated p-4 rounded-lg border border-border-subtle text-left overflow-auto max-h-40">
                 <pre className="text-xs text-danger font-mono whitespace-pre-wrap">
                   {this.state.error.message}
                 </pre>
               </div>
             )}
             <button
+              type="button"
               onClick={this.handleReload}
-              className="btn-primary w-full flex items-center justify-center gap-2"
+              className="btn-primary w-full"
             >
               <RefreshCcw className="w-4 h-4" />
               Reload Page

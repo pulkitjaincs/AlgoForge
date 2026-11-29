@@ -1,16 +1,21 @@
 import { apiClient } from './client';
+import { IntegrationPlatform } from '@algoforge/shared';
 
 export interface Integration {
   id: string;
   userId: string;
-  platform: 'leetcode' | 'codeforces' | 'codechef' | 'gfg' | 'atcoder' | 'github';
+  platform: IntegrationPlatform;
   username: string;
   solvedCount: number;
   rating: number;
   maxRating: number;
   contributions: number;
-  tier?: string;
-  lastSyncedAt: string;
+  tier?: string | null;
+  syncStatus?: 'IDLE' | 'SYNCING' | 'SUCCESS' | 'ERROR' | string;
+  lastSyncError?: string | null;
+  circuitState?: 'CLOSED' | 'OPEN' | 'HALF_OPEN' | string | null;
+  lastSyncedAt: string | null;
+  warning?: string;
 }
 
 export interface IntegrationHeatmapItem {
@@ -28,12 +33,27 @@ export interface SyncProgressEvent {
   heatmap?: IntegrationHeatmapItem[];
 }
 
+export interface SyncDispatchResponse {
+  jobId?: string;
+  status?: string;
+  message?: string;
+  nextAllowedSyncAt?: string | null;
+}
+
 export const integrationsApi = {
   getIntegrations: (): Promise<Integration[]> => apiClient.get('/integrations'),
-  linkIntegration: (platform: Integration['platform'], username: string, accessToken?: string): Promise<Integration> => apiClient.post('/integrations', { platform, username, accessToken }),
-  unlinkIntegration: (platform: Integration['platform']) => apiClient.delete(`/integrations/${platform}`),
-  syncIntegrations: (): Promise<any> => apiClient.post('/integrations/sync'),
-  getIntegrationHeatmap: (): Promise<IntegrationHeatmapItem[]> => apiClient.get('/integrations/heatmap'),
+  linkIntegration: (
+    platform: IntegrationPlatform,
+    username: string,
+    accessToken?: string
+  ): Promise<Integration> =>
+    apiClient.post('/integrations', { platform, username, accessToken }),
+  unlinkIntegration: (platform: IntegrationPlatform): Promise<void> =>
+    apiClient.delete(`/integrations/${platform}`),
+  syncIntegrations: (): Promise<SyncDispatchResponse> =>
+    apiClient.post('/integrations/sync'),
+  getIntegrationHeatmap: (): Promise<IntegrationHeatmapItem[]> =>
+    apiClient.get('/integrations/heatmap'),
   streamSync: async (
     onProgress: (event: SyncProgressEvent) => void
   ): Promise<{ integrations: Integration[]; heatmap: IntegrationHeatmapItem[] }> => {
@@ -48,7 +68,7 @@ export const integrationsApi = {
       let errMessage = 'Failed to start sync stream';
       try {
         const errJson = await response.json();
-        errMessage = errJson.message || errJson.error || errMessage;
+        errMessage = errJson.error || errJson.message || errMessage;
       } catch {
         // use default
       }
@@ -66,25 +86,29 @@ export const integrationsApi = {
       const { done, value } = await reader.read();
       if (done) break;
 
-      buffer += decoder.decode(value, { stream: true });
-      const chunks = buffer.split('\n\n');
-      buffer = chunks.pop() || '';
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+      const frames = buffer.split('\n\n');
+      buffer = frames.pop() || '';
 
-      for (const chunk of chunks) {
-        const line = chunk.trim();
-        if (line.startsWith('data:')) {
-          try {
-            const parsed: SyncProgressEvent = JSON.parse(line.slice(5).trim());
-            onProgress(parsed);
-            if (parsed.type === 'complete') {
-              result = parsed;
-            } else if (parsed.type === 'error') {
-              throw new Error(parsed.message || 'Platform sync failed');
-            }
-          } catch (e: any) {
-            if (e.message && !e.message.includes('JSON')) {
-              throw e;
-            }
+      for (const frame of frames) {
+        const dataLines = frame
+          .split('\n')
+          .filter((l) => l.startsWith('data:'))
+          .map((l) => l.slice(5).trim());
+        if (dataLines.length === 0) continue;
+
+        const payloadStr = dataLines.join('\n');
+        try {
+          const parsed: SyncProgressEvent = JSON.parse(payloadStr);
+          onProgress(parsed);
+          if (parsed.type === 'complete') {
+            result = parsed;
+          } else if (parsed.type === 'error') {
+            throw new Error(parsed.message || 'Platform sync failed');
+          }
+        } catch (e: any) {
+          if (e.message && !e.message.includes('JSON')) {
+            throw e;
           }
         }
       }
@@ -94,8 +118,10 @@ export const integrationsApi = {
       return { integrations: result.integrations, heatmap: result.heatmap };
     }
 
-    const data = await integrationsApi.getIntegrations();
-    const heatmap = await integrationsApi.getIntegrationHeatmap();
-    return { integrations: data, heatmap };
+    const [integrations, heatmap] = await Promise.all([
+      integrationsApi.getIntegrations(),
+      integrationsApi.getIntegrationHeatmap(),
+    ]);
+    return { integrations, heatmap };
   },
 };

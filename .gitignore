@@ -3,6 +3,8 @@ node_modules/
 dist/
 dist-ssr/
 *.local
+.turbo/*
+AlgoForge_Master_Context.md
 
 # Environment
 .env

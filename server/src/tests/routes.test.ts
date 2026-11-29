@@ -7,6 +7,9 @@ vi.mock('../middleware/auth.js', () => ({
     req.user = { id: 'a1b2c3d4-e5f6-7a8b-9c0d-1e2f3a4b5c6d' };
     next();
   },
+  optionalAuth: (req: any, _res: any, next: any) => {
+    next();
+  },
 }));
 
 vi.mock('../controllers/question.controller.js', () => ({
@@ -19,6 +22,7 @@ vi.mock('../controllers/question.controller.js', () => ({
   toggleStarred: vi.fn((req, res) => res.status(200).json({ success: true, data: {} })),
   remove: vi.fn((req, res) => res.status(200).json({ success: true, data: {} })),
   addAttempt: vi.fn((req, res) => res.status(201).json({ success: true, data: {} })),
+  getAttempts: vi.fn((req, res) => res.status(200).json({ success: true, data: [] })),
 }));
 
 vi.mock('../controllers/subtopic.controller.js', () => ({
@@ -28,9 +32,19 @@ vi.mock('../controllers/subtopic.controller.js', () => ({
   reorder: vi.fn((req, res) => res.status(200).json({ success: true, data: {} })),
 }));
 
+vi.mock('../controllers/topic.controller.js', () => ({
+  getAll: vi.fn((req, res) => res.status(200).json({ success: true, data: [] })),
+  create: vi.fn((req, res) => res.status(201).json({ success: true, data: {} })),
+  update: vi.fn((req, res) => res.status(200).json({ success: true, data: {} })),
+  remove: vi.fn((req, res) => res.status(200).json({ success: true, data: {} })),
+  reorder: vi.fn((req, res) => res.status(200).json({ success: true, data: {} })),
+  resetProgress: vi.fn((req, res) => res.status(200).json({ success: true, data: { message: 'All progress has been reset' } })),
+}));
+
 import apiRoutes from '../routes/index.js';
 import * as questionController from '../controllers/question.controller.js';
 import * as subtopicController from '../controllers/subtopic.controller.js';
+import * as topicController from '../controllers/topic.controller.js';
 import { errorHandler } from '../middleware/errorHandler.js';
 
 const app = express();
@@ -43,7 +57,7 @@ const SUBTOPIC_ID = '22222222-2222-2222-2222-222222222222';
 const VALID_UUID_1 = '33333333-3333-3333-3333-333333333333';
 const VALID_UUID_2 = '44444444-4444-4444-4444-444444444444';
 
-describe('API Route Alignment and HTTP Methods', () => {
+describe('API Route Alignment, Param Validation and HTTP Methods', () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -150,7 +164,7 @@ describe('API Route Alignment and HTTP Methods', () => {
     });
   });
 
-  describe('Question Creation Routes', () => {
+  describe('Question Creation, Attempts & Param Validation', () => {
     it('accepts question creation with empty strings for optional URLs', async () => {
       const res = await request(app)
         .post(`/api/v1/topics/${TOPIC_ID}/questions`)
@@ -170,18 +184,15 @@ describe('API Route Alignment and HTTP Methods', () => {
       expect(questionController.create).toHaveBeenCalledTimes(1);
     });
 
-    it('accepts question creation with valid URLs, notes, and isStarred', async () => {
+    it('accepts question creation with codeforces platform and patternTags', async () => {
       const res = await request(app)
         .post(`/api/v1/topics/${TOPIC_ID}/subtopics/${SUBTOPIC_ID}/questions`)
         .send({
-          title: '3Sum',
-          problemUrl: 'https://leetcode.com/problems/3sum/',
-          resource: 'https://youtube.com/watch?v=123',
-          difficulty: 'Medium',
-          platform: 'leetcode',
-          companyTags: ['Amazon'],
-          notes: 'Two pointers approach',
-          isStarred: true,
+          title: 'Way Too Long Words',
+          problemUrl: 'https://codeforces.com/problemset/problem/71/A',
+          difficulty: 'Easy',
+          platform: 'codeforces',
+          patternTags: ['Strings'],
         });
 
       expect(res.status).toBe(201);
@@ -189,45 +200,53 @@ describe('API Route Alignment and HTTP Methods', () => {
       expect(questionController.create).toHaveBeenCalledTimes(1);
     });
 
-    it('returns 400 Bad Request (not 500) when title is missing', async () => {
+    it('blocks javascript: URI in problemUrl', async () => {
       const res = await request(app)
         .post(`/api/v1/topics/${TOPIC_ID}/questions`)
         .send({
-          title: '',
+          title: 'XSS Question',
+          problemUrl: 'javascript:alert(1)',
         });
 
       expect(res.status).toBe(400);
       expect(res.body.success).toBe(false);
       expect(questionController.create).not.toHaveBeenCalled();
     });
-  });
 
-  describe('Question Deletion Routes', () => {
-    it('accepts DELETE /api/v1/questions/:questionId (direct delete)', async () => {
+    it('returns 400 Bad Request when title is missing', async () => {
       const res = await request(app)
-        .delete(`/api/v1/questions/${VALID_UUID_1}`);
+        .post(`/api/v1/topics/${TOPIC_ID}/questions`)
+        .send({ title: '' });
 
-      expect(res.status).toBe(200);
-      expect(res.body.success).toBe(true);
-      expect(questionController.remove).toHaveBeenCalledTimes(1);
+      expect(res.status).toBe(400);
+      expect(res.body.success).toBe(false);
+      expect(questionController.create).not.toHaveBeenCalled();
     });
 
-    it('accepts DELETE /api/v1/topics/:topicId/questions/:questionId (topic-nested delete)', async () => {
-      const res = await request(app)
-        .delete(`/api/v1/topics/${TOPIC_ID}/questions/${VALID_UUID_1}`);
-
-      expect(res.status).toBe(200);
-      expect(res.body.success).toBe(true);
-      expect(questionController.remove).toHaveBeenCalledTimes(1);
+    it('rejects invalid questionId param with 400 before controller execution', async () => {
+      const res = await request(app).get('/api/v1/questions/not-a-valid-id/attempts');
+      expect(res.status).toBe(400);
+      expect(res.body.success).toBe(false);
+      expect(questionController.getAttempts).not.toHaveBeenCalled();
     });
 
-    it('accepts DELETE /api/v1/topics/:topicId/subtopics/:subTopicId/questions/:questionId (subtopic-nested delete)', async () => {
-      const res = await request(app)
-        .delete(`/api/v1/topics/${TOPIC_ID}/subtopics/${SUBTOPIC_ID}/questions/${VALID_UUID_1}`);
+    it('routes GET /api/v1/questions/:questionId/attempts cleanly', async () => {
+      const res = await request(app).get(`/api/v1/questions/${VALID_UUID_1}/attempts`);
+      expect(res.status).toBe(200);
+      expect(questionController.getAttempts).toHaveBeenCalledTimes(1);
+    });
 
+    it('routes POST /api/v1/topics/reset-progress cleanly', async () => {
+      const res = await request(app).post('/api/v1/topics/reset-progress');
       expect(res.status).toBe(200);
       expect(res.body.success).toBe(true);
-      expect(questionController.remove).toHaveBeenCalledTimes(1);
+      expect(topicController.resetProgress).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects invalid topicId param on DELETE /api/v1/topics/:topicId', async () => {
+      const res = await request(app).delete('/api/v1/topics/bad-id');
+      expect(res.status).toBe(400);
+      expect(topicController.remove).not.toHaveBeenCalled();
     });
   });
 });

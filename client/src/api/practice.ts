@@ -1,5 +1,6 @@
 import { apiClient } from './client';
 
 export const practiceApi = {
-  getDailyPlan: (): Promise<any> => apiClient.get('/practice/daily'),
+  getDailyPlan: (pattern?: string): Promise<any> =>
+    apiClient.get('/practice/daily', { params: pattern ? { pattern } : undefined }),
 };

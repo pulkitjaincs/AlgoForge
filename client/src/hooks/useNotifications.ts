@@ -1,11 +1,11 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { notificationsApi } from '../api/notifications';
+import { notificationsApi, NotificationsResponse } from '../api/notifications';
 
 export const useNotifications = () => {
-  return useQuery({
+  return useQuery<NotificationsResponse>({
     queryKey: ['notifications'],
     queryFn: notificationsApi.getAll,
-    refetchInterval: 60000, // Polling every 1 minute
+    staleTime: 30_000,
   });
 };
 
@@ -15,7 +15,7 @@ export const useMarkAsRead = () => {
     mutationFn: notificationsApi.markAsRead,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['notifications'] });
-    }
+    },
   });
 };
 
@@ -25,6 +25,6 @@ export const useMarkAllAsRead = () => {
     mutationFn: notificationsApi.markAllAsRead,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['notifications'] });
-    }
+    },
   });
 };

@@ -4,8 +4,12 @@ import { cache } from '../utils/cache.js';
 import { CreateTopicInput, UpdateTopicInput } from '@algoforge/shared';
 import { topicRepository } from '../repositories/topic.repository.js';
 
-const invalidateTopicsCache = async (userId: string) => {
-  await cache.invalidatePattern(`topics:${userId}*`);
+const invalidateTopicCaches = async (userId: string, includeAnalyticsAndReview = false) => {
+  await cache.invalidateTag(`user:${userId}:topics`);
+  if (includeAnalyticsAndReview) {
+    await cache.invalidateTag(`user:${userId}:analytics`);
+    await cache.invalidateTag(`user:${userId}:review`);
+  }
 };
 
 export interface TopicFilters {
@@ -14,12 +18,13 @@ export interface TopicFilters {
   isSolved?: string;
   isStarred?: string;
   tag?: string;
+  pattern?: string;
 }
 
 export const getAllTopics = async (userId: string, filters: TopicFilters = {}) => {
   const hasFilters = Object.keys(filters).length > 0;
   const cacheKey = `topics:${userId}`;
-  
+
   if (!hasFilters) {
     const cached = await cache.get(cacheKey);
     if (cached) return cached;
@@ -30,10 +35,14 @@ export const getAllTopics = async (userId: string, filters: TopicFilters = {}) =
   if (filters.platform) questionFilter.platform = filters.platform;
   if (filters.isSolved !== undefined) questionFilter.isSolved = filters.isSolved === 'true';
   if (filters.isStarred !== undefined) questionFilter.isStarred = filters.isStarred === 'true';
+  if (filters.pattern) {
+    questionFilter.patternTags = { has: filters.pattern };
+  }
   if (filters.tag) {
     questionFilter.OR = [
       { companyTags: { has: filters.tag } },
-      { tags: { some: { tag: { name: filters.tag } } } }
+      { patternTags: { has: filters.tag } },
+      { tags: { some: { tag: { name: filters.tag } } } },
     ];
   }
 
@@ -52,7 +61,7 @@ export const createTopic = async (userId: string, data: CreateTopicInput) => {
     order: count,
     userId,
   });
-  await invalidateTopicsCache(userId);
+  await invalidateTopicCaches(userId, true);
   return topic;
 };
 
@@ -61,7 +70,7 @@ export const updateTopic = async (topicId: string, userId: string, data: UpdateT
   if (!topic) throw new AppError('Topic not found', 404);
 
   const updated = await topicRepository.update(topicId, data);
-  await invalidateTopicsCache(userId);
+  await invalidateTopicCaches(userId, true);
   return updated;
 };
 
@@ -70,11 +79,16 @@ export const deleteTopic = async (topicId: string, userId: string) => {
   if (!topic) throw new AppError('Topic not found', 404);
 
   await topicRepository.softDelete(topicId);
-  await invalidateTopicsCache(userId);
+  await invalidateTopicCaches(userId, true);
 };
 
 export const reorderTopics = async (userId: string, orderedIds: string[]) => {
   await topicRepository.reorder(userId, orderedIds);
-  await invalidateTopicsCache(userId);
+  await invalidateTopicCaches(userId, false);
 };
 
+export const resetProgress = async (userId: string) => {
+  await topicRepository.resetProgress(userId);
+  await invalidateTopicCaches(userId, true);
+  return { message: 'All progress has been reset' };
+};

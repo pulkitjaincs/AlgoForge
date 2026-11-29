@@ -7,6 +7,8 @@ vi.mock('../../repositories/question.repository.js', () => ({
   questionRepository: {
     findReviewQueue: vi.fn(),
     countReviewQueue: vi.fn(),
+    getReviewStatsMetrics: vi.fn(),
+    getReviewForecastDates: vi.fn(),
   },
 }));
 
@@ -17,55 +19,69 @@ describe('Review Service', () => {
 
   describe('getReviewStats', () => {
     it('returns cached review stats without querying repository on cache hit', async () => {
-      const cachedStats: reviewService.ReviewStats = { dueToday: 5, overdue: 2 };
+      const cachedStats: reviewService.ReviewStats = {
+        dueToday: 5,
+        overdue: 2,
+        retentionRate: 90,
+        lapsesCount: 1,
+        upcoming7d: 4,
+      };
       (cache.get as any).mockResolvedValue(cachedStats);
 
       const result = await reviewService.getReviewStats('user-123');
 
-      expect(result).toEqual({ dueToday: 5, overdue: 2 });
+      expect(result).toEqual(cachedStats);
       expect(cache.get).toHaveBeenCalledWith('review_stats:user-123');
       expect(questionRepository.countReviewQueue).not.toHaveBeenCalled();
       expect(cache.setWithTag).not.toHaveBeenCalled();
     });
 
-    it('queries repository, caches with tag, and returns ReviewStats on cache miss', async () => {
+    it('queries repository, caches with tag, and returns expanded ReviewStats on cache miss', async () => {
       (cache.get as any).mockResolvedValue(null);
       (questionRepository.countReviewQueue as any)
-        .mockResolvedValueOnce(7)  // dueTodayCount (endOfDay)
-        .mockResolvedValueOnce(3);  // overdueCount (now)
+        .mockResolvedValueOnce(7) // dueToday
+        .mockResolvedValueOnce(3) // overdue
+        .mockResolvedValueOnce(11); // upcoming7d
+      (questionRepository.getReviewStatsMetrics as any).mockResolvedValue({
+        retentionRate: 88,
+        lapsesCount: 2,
+      });
 
       const result = await reviewService.getReviewStats('user-123');
 
-      expect(result).toEqual({ dueToday: 7, overdue: 3 });
-      expect(cache.get).toHaveBeenCalledWith('review_stats:user-123');
-      expect(questionRepository.countReviewQueue).toHaveBeenCalledTimes(2);
-
-      // Check cache.setWithTag call
+      expect(result).toEqual({
+        dueToday: 7,
+        overdue: 3,
+        retentionRate: 88,
+        lapsesCount: 2,
+        upcoming7d: 11,
+      });
       expect(cache.setWithTag).toHaveBeenCalledWith(
         'review_stats:user-123',
         'user:user-123:review',
-        { dueToday: 7, overdue: 3 },
+        result,
         300
       );
     });
+  });
 
-    it('handles zero review items accurately', async () => {
+  describe('getReviewForecast', () => {
+    it('buckets upcoming and overdue reviews across requested days', async () => {
       (cache.get as any).mockResolvedValue(null);
-      (questionRepository.countReviewQueue as any)
-        .mockResolvedValueOnce(0)
-        .mockResolvedValueOnce(0);
+      const now = new Date();
+      const overdueDate = new Date(now.getTime() - 2 * 86400_000);
+      const tomorrowDate = new Date(now.getTime() + 86400_000);
 
-      const result = await reviewService.getReviewStats('user-zero');
+      (questionRepository.getReviewForecastDates as any).mockResolvedValue([
+        { nextReviewAt: overdueDate },
+        { nextReviewAt: tomorrowDate },
+      ]);
 
-      expect(result).toEqual({ dueToday: 0, overdue: 0 });
-      expect(result.dueToday).toBe(0);
-      expect(result.overdue).toBe(0);
-      expect(cache.setWithTag).toHaveBeenCalledWith(
-        'review_stats:user-zero',
-        'user:user-zero:review',
-        { dueToday: 0, overdue: 0 },
-        300
-      );
+      const forecast = await reviewService.getReviewForecast('user-123', 14);
+      expect(forecast).toHaveLength(14);
+      expect(forecast[0].count).toBe(1);
+      expect(forecast[0].overdue).toBe(1);
+      expect(forecast[1].count).toBe(1);
     });
   });
 

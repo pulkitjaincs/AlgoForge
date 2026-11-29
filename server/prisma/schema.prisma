@@ -7,24 +7,44 @@ datasource db {
 }
 
 model User {
-  id                   String                @id @default(uuid())
-  name                 String
-  email                String                @unique
-  password             String
-  createdAt            DateTime              @default(now())
-  updatedAt            DateTime              @updatedAt
-  avatarUrl            String?
-  bio                  String?
-  isProfilePublic      Boolean               @default(false)
-  defaultHeatmapRange  String                @default("1year")
-  username             String?               @unique
-  groupMembers         GroupMember[]
-  platformIntegrations PlatformIntegration[]
-  attempts             QuestionAttempt[]
-  refreshTokens        RefreshToken[]
-  sheets               Sheet[]
-  topics               Topic[]
-  notifications        Notification[]
+  id                    String                 @id @default(uuid())
+  name                  String
+  email                 String                 @unique
+  password              String
+  createdAt             DateTime               @default(now())
+  updatedAt             DateTime               @updatedAt
+  avatarUrl             String?
+  bio                   String?
+  isProfilePublic       Boolean                @default(false)
+  defaultHeatmapRange   String                 @default("1year")
+  username              String?                @unique
+  timezone              String                 @default("UTC")
+  autoSyncEnabled       Boolean                @default(true)
+  targetRole            String?
+  targetDate            DateTime?
+  headline              String?
+  pinnedSheetIds        String[]               @default([])
+  showcaseConfig        Json?
+  solveStreak           Int                    @default(0)
+  revisionStreak        Int                    @default(0)
+  maxRevisionStreak     Int                    @default(0)
+  groupMembers          GroupMember[]
+  platformIntegrations  PlatformIntegration[]
+  attempts              QuestionAttempt[]
+  refreshTokens         RefreshToken[]
+  sheets                Sheet[]
+  topics                Topic[]
+  questions             Question[]
+  notifications         Notification[]
+  backgroundJobs        BackgroundJob[]
+  contestReminders      ContestReminder[]
+  studyPaths            StudyPath[]
+  hintSessions          HintSession[]
+  hostedRooms           StudyRoom[]            @relation("StudyRoomHost")
+  studyRoomParticipants StudyRoomParticipant[]
+  groupChallenges       GroupChallenge[]
+  groupActivities       GroupActivity[]
+  dataExports           DataExport[]
 }
 
 model Topic {
@@ -40,6 +60,7 @@ model Topic {
   user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, order])
+  @@index([userId, deletedAt])
 }
 
 model SubTopic {
@@ -52,6 +73,7 @@ model SubTopic {
   topic     Topic      @relation(fields: [topicId], references: [id], onDelete: Cascade)
 
   @@index([topicId, order])
+  @@index([topicId, deletedAt])
 }
 
 model Question {
@@ -64,46 +86,70 @@ model Question {
   platform        String            @default("leetcode")
   resource        String            @default("#")
   companyTags     String[]
+  patternTags     String[]          @default([])
   isStarred       Boolean           @default(false)
   notes           String            @default("")
   createdAt       DateTime          @default(now())
   updatedAt       DateTime          @updatedAt
+  userId          String?
   topicId         String?
   subTopicId      String?
   attemptCount    Int               @default(0)
   lastAttemptedAt DateTime?
   nextReviewAt    DateTime?
+  easeFactor      Float             @default(2.5)
+  intervalDays    Int               @default(0)
+  repetitions     Int               @default(0)
+  lapses          Int               @default(0)
+  lastConfidence  Int?
+  timeComplexity  String?
+  spaceComplexity String?
   deletedAt       DateTime?
+  user            User?             @relation(fields: [userId], references: [id], onDelete: Cascade)
   subTopic        SubTopic?         @relation(fields: [subTopicId], references: [id], onDelete: Cascade)
   topic           Topic?            @relation(fields: [topicId], references: [id], onDelete: Cascade)
   attempts        QuestionAttempt[]
   tags            QuestionTag[]
+  hintSessions    HintSession[]
 
   @@index([topicId, order])
   @@index([subTopicId, order])
   @@index([nextReviewAt])
   @@index([topicId, isSolved])
   @@index([subTopicId, isSolved])
+  @@index([userId, deletedAt])
+  @@index([userId, isSolved, deletedAt])
+  @@index([userId, nextReviewAt])
 }
 
 model QuestionAttempt {
-  id         String   @id @default(uuid())
-  solvedAt   DateTime @default(now())
-  confidence Int?
-  questionId String
-  userId     String
-  question   Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
-  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id              String   @id @default(uuid())
+  solvedAt        DateTime @default(now())
+  confidence      Int?
+  durationSeconds Int?
+  hintsUsed       Int      @default(0)
+  mistakeType     String?
+  timeComplexity  String?
+  spaceComplexity String?
+  codeSnapshot    String?
+  language        String?
+  isRevision      Boolean  @default(false)
+  questionId      String
+  userId          String
+  question        Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([questionId])
-  @@index([userId, solvedAt])
+  @@index([userId, solvedAt(sort: Desc)])
 }
 
 model Tag {
   id        String        @id @default(uuid())
   name      String        @unique
-  category  String        @default("company")
+  category  String        @default("pattern")
   questions QuestionTag[]
+
+  @@index([category])
 }
 
 model QuestionTag {
@@ -132,28 +178,32 @@ model RefreshToken {
 }
 
 model Sheet {
-  id          String   @id @default(uuid())
+  id          String           @id @default(uuid())
   title       String
-  description String?  @default("")
+  description String?          @default("")
   authorId    String
-  isPublic    Boolean  @default(true)
-  cloneCount  Int      @default(0)
+  isPublic    Boolean          @default(true)
+  cloneCount  Int              @default(0)
   topics      Json
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-  author      User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  author      User             @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  challenges  GroupChallenge[]
 
   @@index([authorId])
   @@index([isPublic, createdAt])
 }
 
 model Group {
-  id         String        @id @default(uuid())
+  id         String           @id @default(uuid())
   name       String
-  inviteCode String        @unique
-  createdAt  DateTime      @default(now())
-  updatedAt  DateTime      @updatedAt
+  inviteCode String           @unique
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
   members    GroupMember[]
+  studyRooms StudyRoom[]
+  challenges GroupChallenge[]
+  activities GroupActivity[]
 }
 
 model GroupMember {
@@ -169,20 +219,24 @@ model GroupMember {
 }
 
 model PlatformIntegration {
-  id            String   @id @default(uuid())
+  id            String          @id @default(uuid())
   userId        String
   platform      String
   username      String
-  solvedCount   Int      @default(0)
-  rating        Int      @default(0)
-  lastSyncedAt  DateTime @default(now())
+  solvedCount   Int             @default(0)
+  rating        Int             @default(0)
+  lastSyncedAt  DateTime        @default(now())
   accessToken   String?
-  contributions Int      @default(0)
-  maxRating     Int      @default(0)
+  contributions Int             @default(0)
+  maxRating     Int             @default(0)
   tier          String?
   activityData  Json?
   statsData     Json?
-  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  syncStatus    String          @default("IDLE")
+  lastSyncError String?
+  circuitState  String?
+  user          User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ratingHistory RatingHistory[]
 
   @@unique([userId, platform])
   @@index([userId])
@@ -195,10 +249,171 @@ model Notification {
   message   String
   type      String   @default("info") // 'info', 'success', 'warning', 'error'
   isRead    Boolean  @default(false)
-  link      String?  // Optional URL to navigate to when clicked
+  link      String? // Optional URL to navigate to when clicked
   createdAt DateTime @default(now())
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, isRead])
   @@index([userId, createdAt])
+}
+
+model BackgroundJob {
+  id          String    @id @default(uuid())
+  userId      String
+  queue       String
+  jobType     String
+  status      String    @default("PENDING")
+  progress    Int       @default(0)
+  meta        Json?
+  error       String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  completedAt DateTime?
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([userId, status])
+}
+
+model ContestReminder {
+  id          String   @id @default(uuid())
+  userId      String
+  contestId   String
+  platform    String
+  title       String
+  startTime   DateTime
+  leadMinutes Int[]    @default([1440, 60])
+  sentOffsets Int[]    @default([])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, contestId])
+  @@index([startTime])
+}
+
+model StudyPath {
+  id          String    @id @default(uuid())
+  userId      String
+  title       String
+  targetRole  String
+  targetDate  DateTime?
+  weeklyHours Int
+  milestones  Json
+  status      String    @default("ACTIVE")
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+}
+
+model HintSession {
+  id              String   @id @default(uuid())
+  userId          String
+  questionId      String
+  messages        Json     @default("[]")
+  maxLevelReached Int      @default(1)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  question        Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@index([userId, questionId])
+}
+
+model StudyRoom {
+  id              String                 @id @default(uuid())
+  groupId         String?
+  hostId          String
+  title           String
+  inviteCode      String                 @unique
+  durationMinutes Int                    @default(60)
+  status          String                 @default("LOBBY")
+  startsAt        DateTime?
+  endsAt          DateTime?
+  questionIds     Json
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
+  group           Group?                 @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  host            User                   @relation("StudyRoomHost", fields: [hostId], references: [id], onDelete: Cascade)
+  participants    StudyRoomParticipant[]
+
+  @@index([groupId])
+  @@index([hostId])
+  @@index([status])
+}
+
+model StudyRoomParticipant {
+  id        String    @id @default(uuid())
+  roomId    String
+  userId    String
+  solvedIds Json      @default("[]")
+  score     Int       @default(0)
+  joinedAt  DateTime  @default(now())
+  room      StudyRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([roomId, userId])
+  @@index([userId])
+}
+
+model GroupChallenge {
+  id          String   @id @default(uuid())
+  groupId     String
+  creatorId   String?
+  title       String
+  metric      String   @default("solved_count")
+  targetValue Int
+  startsAt    DateTime @default(now())
+  endsAt      DateTime
+  sheetId     String?
+  createdAt   DateTime @default(now())
+  group       Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  creator     User?    @relation(fields: [creatorId], references: [id], onDelete: SetNull)
+  sheet       Sheet?   @relation(fields: [sheetId], references: [id], onDelete: SetNull)
+
+  @@index([groupId, endsAt])
+}
+
+model GroupActivity {
+  id        String   @id @default(uuid())
+  groupId   String
+  userId    String
+  type      String
+  payload   Json
+  createdAt DateTime @default(now())
+  group     Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([groupId, createdAt])
+}
+
+model RatingHistory {
+  id            String              @id @default(uuid())
+  integrationId String
+  contestName   String
+  rating        Int
+  rank          Int?
+  recordedAt    DateTime
+  integration   PlatformIntegration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+
+  @@unique([integrationId, contestName, recordedAt])
+  @@index([integrationId, recordedAt])
+}
+
+model DataExport {
+  id        String   @id @default(uuid())
+  userId    String
+  format    String
+  status    String   @default("PENDING")
+  payload   Bytes?
+  fileName  String?
+  error     String?
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([expiresAt])
 }

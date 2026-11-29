@@ -10,31 +10,59 @@ jobs:
   ci:
     name: Build, Lint, Test, and E2E
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: algoforge
+          POSTGRES_PASSWORD: algoforge
+          POSTGRES_DB: algoforge
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     env:
-      DATABASE_URL: ${{ secrets.DATABASE_URL }}
-      REDIS_URL: ${{ secrets.REDIS_URL }}
+      DATABASE_URL: postgresql://algoforge:algoforge@127.0.0.1:5432/algoforge
+      REDIS_URL: redis://127.0.0.1:6379
       JWT_SECRET: "test-secret-key-that-is-at-least-32-chars-long-for-e2e"
+      CSRF_SECRET: "test-csrf-secret-key-at-least-32-chars-long-e2e"
       CLIENT_URL: http://127.0.0.1:5173
       NODE_ENV: test
       CI: true
     steps:
       - uses: actions/checkout@v4
-      
-      - uses: pnpm/action-setup@v3
+
+      - uses: pnpm/action-setup@v4
         with:
-          version: 10
-          
+          version: 9.1.0
+
       - uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: pnpm
 
       - name: Install dependencies
-        run: pnpm install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build shared & generate Prisma client
+        run: |
+          pnpm --filter @algoforge/shared run build
+          pnpm --filter algoforge-server exec prisma generate
 
       - name: TypeScript type-check
         run: |
-          pnpm --filter @algoforge/shared run build
           pnpm --filter client exec tsc --noEmit
           pnpm --filter algoforge-server exec tsc --noEmit
 
@@ -47,11 +75,9 @@ jobs:
       - name: Unit Tests (Turbo)
         run: pnpm run test:coverage
 
-      - name: Generate Prisma client & Push Schema
+      - name: Apply Prisma Migrations
         working-directory: server
-        run: |
-          pnpm exec prisma generate
-          pnpm exec prisma db push
+        run: pnpm exec prisma migrate deploy
 
       - name: Install Playwright Browsers
         run: pnpm exec playwright install --with-deps chromium

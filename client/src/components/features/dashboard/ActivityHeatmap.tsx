@@ -1,6 +1,7 @@
 import React from 'react';
 import CalendarHeatmap from 'react-calendar-heatmap';
 import { Activity } from 'lucide-react';
+import { formatUtcDateLabel } from '../../../utils/date';
 import 'react-calendar-heatmap/dist/styles.css';
 
 interface ActivityHeatmapProps {
@@ -20,28 +21,40 @@ export function ActivityHeatmap({
   combinedHeatmap,
   startDate,
   endDate,
-  daysDiff
+  daysDiff,
 }: ActivityHeatmapProps) {
+  const totalSubmissions = combinedHeatmap.reduce((acc, d) => acc + (d.count || 0), 0);
+
   return (
-    <div className="glass p-6 rounded-xl border-border-dark">
-      <div className="flex flex-col md:flex-row items-start md:items-center justify-between mb-6 gap-4">
-        <h3 className="text-lg font-semibold text-text-main flex items-center gap-2">
-          <Activity className="w-5 h-5 text-brand-primary" /> Cross-Platform Activity
-        </h3>
+    <div className="surface-card p-5">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between mb-4 gap-3">
+        <div>
+          <h3 className="text-sm font-semibold text-text-main flex items-center gap-2">
+            <Activity className="w-4 h-4 text-brand-primary" />
+            Cross-Platform Activity
+          </h3>
+          <p className="text-xs text-text-muted mt-0.5 tabular-nums">
+            {totalSubmissions} active submissions across UTC calendar days
+          </p>
+        </div>
         <select
           value={heatmapRange}
           onChange={handleRangeChange}
-          className="bg-bg-elevated border border-border-dark text-text-main text-sm rounded-lg focus:ring-brand-primary focus:border-brand-primary block p-2"
+          aria-label="Heatmap time range"
+          className="input-field w-auto py-1.5 px-3 text-xs"
         >
           <option value="6months">Past 6 Months</option>
           <option value="1year">Past 1 Year</option>
-          {heatmapYears.map(y => (
-            <option key={y} value={y.toString()}>Year {y}</option>
+          {heatmapYears.map((y) => (
+            <option key={y} value={y.toString()}>
+              Year {y}
+            </option>
           ))}
         </select>
       </div>
-      <div className="w-full text-xs overflow-x-auto" style={{ backgroundColor: 'var(--bg-main)', padding: 20, borderRadius: 8, border: '1px solid var(--border-dark)' }}>
-        <div style={{ width: `${Math.max(300, Math.ceil(daysDiff / 7) * 15 + 40)}px` }}>
+
+      <div className="w-full text-xs overflow-x-auto bg-bg-elevated/60 p-4 rounded-lg border border-border-subtle">
+        <div style={{ width: `${Math.max(320, Math.ceil(daysDiff / 7) * 15 + 40)}px` }}>
           <CalendarHeatmap
             startDate={startDate}
             endDate={endDate}
@@ -52,7 +65,7 @@ export function ActivityHeatmap({
             }}
             titleForValue={(value) => {
               if (!value || value.count === 0) return 'No activity';
-              let text = `${value.count} total on ${value.date}`;
+              let text = `${value.count} total on ${formatUtcDateLabel(String(value.date))}`;
               if (value.platforms) {
                 const breakdown = Object.entries(value.platforms)
                   .map(([p, c]) => `${c} ${p === 'github' ? 'commits' : 'submissions'} on ${p}`)

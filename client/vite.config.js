@@ -25,7 +25,7 @@ export default defineConfig({
           ui: ['lucide-react', 'clsx', 'tailwind-merge', 'sonner'],
           charts: ['recharts'],
           dnd: ['@dnd-kit/core', '@dnd-kit/sortable', '@dnd-kit/utilities'],
-          sentry: ['@sentry/react', '@sentry/tracing']
+          sentry: ['@sentry/react']
         },
       },
     },
