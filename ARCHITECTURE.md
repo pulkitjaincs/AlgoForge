@@ -7,27 +7,37 @@ AlgoForge is a full-stack Data Structures and Algorithms (DSA) preparation studi
 ## 1. High-Level System Overview
 
 ```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {'fontFamily': 'Inter, system-ui, sans-serif', 'fontSize': '13px', 'lineColor': '#64748b'}}}%%
 flowchart TD
-    subgraph ClientTier["Client Tier"]
-        Client["React 19 SPA (Vite 7 + TanStack Query + Zustand)"]
+    classDef client fill:#0f172a,stroke:#3b82f6,stroke-width:2px,color:#f8fafc
+    classDef gateway fill:#1e293b,stroke:#60a5fa,stroke-width:1.5px,color:#f8fafc
+    classDef worker fill:#134e4a,stroke:#14b8a6,stroke-width:1.5px,color:#f0fdfa
+    classDef store fill:#312e81,stroke:#818cf8,stroke-width:1.5px,color:#eef2ff
+    classDef external fill:#3f2e18,stroke:#f59e0b,stroke-width:1.5px,color:#fef3c7
+
+    subgraph ClientTier["1. Client Tier (Vercel / SPA)"]
+        Client["React 19 + Vite 7 + TanStack Query 5 + Zustand"]:::client
     end
 
-    subgraph Gateway["API & Real-Time Gateway (Express 5)"]
-        API["REST API (/api/v1)"]
-        SSE["Unified SSE Bus (/events/stream)"]
-        WS["Study Rooms WS (/ws/rooms)"]
+    subgraph Gateway["2. API & Real-Time Gateway (Express 5 / Node 20)"]
+        API["REST API (/api/v1) + Auth / CSRF / Zod"]:::gateway
+        SSE["Unified SSE Bus (/api/v1/events/stream)"]:::gateway
+        WS["Study Rooms WS (/ws/rooms)"]:::gateway
     end
 
-    subgraph Async["Async Workers & External Resilience"]
-        Queues["BullMQ Queues (sync / mutation / export / maintenance / dlq)"]
-        Worker["Worker Pool (server/src/worker.ts)"]
-        HttpClient["ExternalHttpClient (Token Bucket + Circuit Breaker)"]
+    subgraph Async["3. Distributed Workers & Resilience"]
+        Queues["BullMQ (sync / mutation / export / maintenance / dlq)"]:::worker
+        Worker["Worker Pool (server/src/worker.ts)"]:::worker
+        HttpClient["ExternalHttpClient (Token Bucket + Circuit Breaker)"]:::worker
     end
 
-    subgraph Data["Data & External Services"]
-        DB[("PostgreSQL 16 + Prisma ORM")]
-        Redis[("Redis 7 (Lua Cache + Pub/Sub + Streams)")]
-        Ext["LeetCode / CF / CodeChef / GFG / AtCoder / GitHub / Gemini"]
+    subgraph Data["4. Persistence & Cache"]
+        DB[("PostgreSQL 16 + Prisma 7")]:::store
+        Redis[("Redis 7 (Brotli + Lua Tags + Pub/Sub)")]:::store
+    end
+
+    subgraph External["5. Upstream Providers"]
+        Ext["LeetCode / Codeforces / CodeChef / GFG / AtCoder / GitHub / Gemini"]:::external
     end
 
     Client <-->|"HTTPS JSON + CSRF"| API
@@ -35,18 +45,43 @@ flowchart TD
     Client <-->|"WebSocket"| WS
 
     API <-->|"Prisma + pg.Pool"| DB
-    API <-->|"Brotli + Lua Tags"| Redis
+    API <-->|"Lua Tags + Locks"| Redis
     API -->|"Deterministic jobId"| Queues
 
-    Queues --> Worker
-    Worker <-->|"Prisma ORM"| DB
-    Worker -->|"Publish Events"| Redis
+    Queues -->|"Consume"| Worker
+    Worker <-->|"Prisma Transactions"| DB
+    Worker -->|"Publish Typed Events"| Redis
     Redis -->|"Pub/Sub"| SSE
     Redis -->|"Pub/Sub"| WS
 
     API --> HttpClient
     Worker --> HttpClient
-    HttpClient <-->|"Rate-Limited + Backoff"| Ext
+    HttpClient <-->|"Rate-Limited + Retry"| Ext
+```
+
+### Real-Time Async Job & SSE Event Lifecycle
+
+```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {'fontFamily': 'Inter, system-ui, sans-serif', 'fontSize': '13px'}}}%%
+sequenceDiagram
+    autonumber
+    actor User as Browser (React Query)
+    participant API as Express 5 API
+    participant Q as BullMQ + BackgroundJob
+    participant W as Worker (platformSync / dataExport)
+    participant R as Redis (Pub/Sub + 5m Replay)
+
+    User->>API: POST /api/v1/integrations/sync
+    API->>Q: Enqueue sync-queue (deterministic jobId)
+    API-->>User: 202 Accepted { jobId }
+    User->>R: EventSource GET /api/v1/events/stream
+    loop Per-Platform Progress
+        W->>R: Publish sync:progress + cache.invalidateTag()
+        R-->>User: SSE frame (id, data)
+    end
+    W->>Q: Mark BackgroundJob COMPLETED
+    W->>R: Publish sync:complete / export:ready
+    R-->>User: SSE frame -> QueryClient.invalidateQueries()
 ```
 
 ---
@@ -155,6 +190,68 @@ erDiagram
     Tag ||--o{ QuestionTag : labels
     User ||--o{ StudyPath : follows
     User ||--o{ HintSession : opens
+
+    User {
+        string id PK
+        string email UK
+        string username UK
+        string timezone
+        int solveStreak
+        int revisionStreak
+    }
+    Topic {
+        string id PK
+        string userId FK
+        string title
+        int order
+        datetime deletedAt
+    }
+    SubTopic {
+        string id PK
+        string topicId FK
+        string title
+        int order
+        datetime deletedAt
+    }
+    Question {
+        string id PK
+        string userId FK
+        string topicId FK
+        string subTopicId FK
+        string difficulty
+        float easeFactor
+        int intervalDays
+        int repetitions
+        datetime nextReviewAt
+    }
+    QuestionAttempt {
+        string id PK
+        string questionId FK
+        string userId FK
+        int confidence
+        int hintsUsed
+        string mistakeType
+        boolean isRevision
+    }
+    Tag {
+        string id PK
+        string name UK
+        string category
+    }
+    StudyPath {
+        string id PK
+        string userId FK
+        string targetRole
+        json milestones
+        string status
+    }
+    HintSession {
+        string id PK
+        string userId FK
+        string questionId FK
+        int maxLevelReached
+        json messages
+    }
 ```
 
 ### Social, Integrations & Async Telemetry
@@ -174,6 +271,62 @@ erDiagram
     User ||--o{ BackgroundJob : enqueues
     User ||--o{ ContestReminder : sets
     User ||--o{ DataExport : downloads
+
+    RefreshToken {
+        string id PK
+        string userId FK
+        string family
+        boolean isRevoked
+        datetime expiresAt
+    }
+    Sheet {
+        string id PK
+        string authorId FK
+        string title
+        boolean isPublic
+        int cloneCount
+    }
+    Group {
+        string id PK
+        string name
+        string inviteCode UK
+    }
+    StudyRoom {
+        string id PK
+        string groupId FK
+        string inviteCode UK
+        string status
+        datetime endsAt
+    }
+    PlatformIntegration {
+        string id PK
+        string userId FK
+        string platform
+        int solvedCount
+        int rating
+        string syncStatus
+    }
+    RatingHistory {
+        string id PK
+        string integrationId FK
+        string contestName
+        int rating
+        datetime recordedAt
+    }
+    BackgroundJob {
+        string id PK
+        string userId FK
+        string queue
+        string status
+        int progress
+    }
+    DataExport {
+        string id PK
+        string userId FK
+        string format
+        string status
+        datetime expiresAt
+    }
 ```
 
 ---
