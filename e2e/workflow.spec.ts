@@ -31,7 +31,9 @@ test.describe('Core Workflow', () => {
     await expect(topicInput).toBeVisible({ timeout: 5000 });
     await topicInput.fill('E2E Test Topic');
 
-    const createButton = page.getByRole('button', { name: /^create topic$/i });
+    const createButton = page
+      .getByRole('dialog', { name: /add new topic/i })
+      .getByRole('button', { name: /^create topic$/i });
     await expect(createButton).toBeVisible({ timeout: 5000 });
     await createButton.click();
 
