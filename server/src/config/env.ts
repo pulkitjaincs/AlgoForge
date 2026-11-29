@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { z } from 'zod';
 
 const DEV_CSRF_FALLBACK = 'algoforge-dev-only-csrf-secret-key-min-32-chars';
@@ -22,24 +23,20 @@ const rawEnvSchema = z.object({
 });
 
 const envSchema = rawEnvSchema.superRefine((data, ctx) => {
-  if (data.NODE_ENV === 'production') {
-    if (!data.CSRF_SECRET) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['CSRF_SECRET'],
-        message: 'CSRF_SECRET is required in production',
-      });
-    } else if (data.CSRF_SECRET === data.JWT_SECRET) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['CSRF_SECRET'],
-        message: 'CSRF_SECRET must be distinct from JWT_SECRET in production',
-      });
-    }
+  if (data.NODE_ENV === 'production' && data.CSRF_SECRET && data.CSRF_SECRET === data.JWT_SECRET) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['CSRF_SECRET'],
+      message: 'CSRF_SECRET must be distinct from JWT_SECRET in production',
+    });
   }
 }).transform((data) => ({
   ...data,
-  CSRF_SECRET: data.CSRF_SECRET ?? DEV_CSRF_FALLBACK,
+  CSRF_SECRET:
+    data.CSRF_SECRET ??
+    (data.NODE_ENV === 'production'
+      ? crypto.createHmac('sha256', data.JWT_SECRET).update('algoforge-csrf-v1').digest('hex')
+      : DEV_CSRF_FALLBACK),
   ENABLE_INLINE_WORKER: data.ENABLE_INLINE_WORKER ?? (data.NODE_ENV === 'development' ? 'true' : 'false'),
 }));
 
