@@ -1,310 +1,159 @@
 # AlgoForge Architecture
 
-AlgoForge is a full-stack Data Structures and Algorithms (DSA) preparation platform. This document outlines the system design, technical decisions, and data flow.
+AlgoForge is a full-stack Data Structures and Algorithms (DSA) preparation studio. This document outlines the system architecture, security pipeline, asynchronous event-driven infrastructure, database design, and frontend architecture.
+
+---
 
 ## 1. High-Level System Overview
 
 ```mermaid
-graph TD
-    Client["Client Browser (Vite + React 19 + TanStack Query)"]
-    API["Express REST API (Node.js 20)"]
-    DB[("PostgreSQL")]
-    Cache[("Redis Cache")]
-    Gemini["Google Gemini 3.6 (AI Sheet Agent & Coach)"]
-    Platforms["External Platforms (LeetCode / CF / CodeChef / AtCoder / GitHub)"]
-    BullMQ[("BullMQ Queue")]
-    Worker["Background Worker"]
+flowchart LR
+    Client["Client SPA (React 19 + Vite 7 + TanStack Query + Zustand)"]
+    API["Express 5 REST API (Node 20)"]
+    SSE["Unified SSE Event Bus (/api/v1/events/stream)"]
+    WS["Study Rooms WebSocket (/ws/rooms)"]
+    Queues["BullMQ Queues (sync / mutation / export / maintenance / dlq)"]
+    Worker["Dedicated Worker (server/src/worker.ts)"]
+    HttpClient["ExternalHttpClient (Token Bucket + Circuit Breaker)"]
+    DB[("PostgreSQL + Prisma ORM")]
+    Redis[("Redis (Cache + Pub/Sub + Streams + Locks)")]
+    Ext["External Platforms & Google Gemini"]
 
-    Client <-->|"JSON over HTTPS & SSE Stream"| API
-    API <-->|"Prisma ORM"| DB
-    API <-->|"ioredis"| Cache
-    API <-->|"Function Calling & Tool Calling"| Gemini
-    API <-->|"Live Scraping & Stats"| Platforms
-    API -->|"enqueue job"| BullMQ
-    BullMQ -->|"process"| Worker
+    Client <-->|"HTTPS JSON + CSRF"| API
+    Client <-->|"SSE (Last-Event-ID replay)"| SSE
+    Client <-->|"WebSocket"| WS
+    API <-->|"Prisma + pg.Pool"| DB
+    API <-->|"ioredis (Lua Tags + Brotli)"| Redis
+    API -->|"Deterministic jobId"| Queues
+    Queues -->|"Consume"| Worker
     Worker <-->|"Prisma ORM"| DB
-    Worker <-->|"ioredis"| Cache
+    Worker -->|"Publish Events"| Redis
+    Redis -->|"Pub/Sub"| SSE
+    Redis -->|"Pub/Sub"| WS
+    Worker --> HttpClient
+    API --> HttpClient
+    HttpClient <-->|"Rate-limited & Backoff"| Ext
 ```
 
-## 2. Backend Architecture (Layered)
+---
 
-The backend follows a strict layered architecture to separate concerns, making the system testable and maintainable.
+## 2. Monorepo & Layered Backend Architecture
 
-| Layer | Responsibility | Technologies |
+| Package / Layer | Responsibility | Technologies |
 |---|---|---|
-| **Shared** | Zod schemas and TypeScript types shared across apps. | `@algoforge/shared` |
-| **Routes** | Defines API endpoints and attaches middleware & rate limiters. | Express Router |
-| **Middleware** | Intercepts requests for auth, validation, and rate limiting. | Zod, Helmet, JWT, Rate Limit |
-| **Controllers** | Thin adapters. Parses `req`, calls Service, sends `res`. | Express 5 |
-| **Services** | Core business logic. No HTTP knowledge. | TypeScript |
-| **Repositories** | Dedicated Data Access Layer (Class-based singletons). Encapsulates database queries including SQL-native analytics aggregations and heatmaps. | Prisma ORM, raw PostgreSQL, ioredis |
+| **`packages/shared` (`@algoforge/shared`)** | Single source of truth for Zod v4 schemas, enums, SSE event types, and TypeScript interfaces. | TypeScript, Zod `^4.4.3` |
+| **`server/src/routes`** | Versioned `/api/v1` endpoints, rate limiters, auth guards, and Zod param/query/body validation. | Express 5 Router |
+| **`server/src/middleware`** | Logging, metrics, security headers, sanitization, auth projection, CSRF, validation, error handling. | Helmet, Pino, `csrf-csrf`, JWT |
+| **`server/src/controllers`** | Thin HTTP adapters enforcing canonical `{ success: true, data }` / `{ success: false, error }` envelopes. | Express 5 |
+| **`server/src/services`** | Pure domain logic (SM-2, AI coach/agent, analytics, study rooms, exports, platform adapters). | TypeScript |
+| **`server/src/repositories`** | Data access layer using Prisma `.select` projections, `$transaction`, and SQL-native analytics. | Prisma ORM, `pg.Pool`, PostgreSQL |
+| **`server/src/workers` & `ws`** | Isolated BullMQ queues, standalone worker entrypoint, and `/ws/rooms` real-time sprint server. | BullMQ, `ws`, Redis Pub/Sub |
 
-## 3. Authentication & Security Pipeline
+---
 
-AlgoForge uses stateless JWT authentication via `HttpOnly` cookies to protect against XSS attacks.
+## 3. Authentication, Security & Validation Pipeline
 
-**Middleware & Token Pipeline Order:**
-1. `helmet()` — Sets secure HTTP headers and Content Security Policy (CSP).
-2. `rateLimit()` — Granular limiters (global + strict limits for login/register/refresh/sync/analytics).
-3. `sanitize()` — Strips dangerous keys to prevent NoSQL injection and Prototype Pollution.
-4. `cookieParser()` — Parses `HttpOnly` cookies.
-5. `doubleCsrfProtection` — Validates CSRF tokens using the Double Submit Cookie pattern.
-6. `requestId` / `requestLogger` — Injects traceability UUIDs and logs via Pino.
-7. `protect` (Route-level) — Verifies JWT signature and expiry.
-8. `validate` (Route-level) — Strict Zod schema enforcement using `@algoforge/shared`.
+AlgoForge enforces stateless JWT access + rotating refresh tokens in `HttpOnly` cookies, bound to CSRF protection and strict input validation.
 
-**Session Management & Replay Protection:**
-Refresh tokens use a **Token Family Lineage** architecture. Every session has a unique `family` ID. If an already-used (revoked) refresh token is presented again (indicating a potential replay attack or stolen token), the system instantly invalidates the entire token family, terminating all active sessions for that device.
+### Express 5 Middleware Order (`server/src/app.ts`)
+1. **`requestId` & `requestLogger` (Pino)** — Assigns trace IDs early and redacts `cookie`, `authorization`, `set-cookie`, `password`, `currentPassword`, `newPassword`, and `accessToken` (excludes `/health/live`).
+2. **`metricsMiddleware`** — Records HTTP request counts and duration histograms for Prometheus exposition.
+3. **`helmet()` & Multi-Origin CORS** — Security headers + allowlist (`CLIENT_URL`, `localhost:5173`, `127.0.0.1:5173`, `CORS_ORIGINS`).
+4. **`compression()`** — Skips SSE streams (`text/event-stream`) to prevent frame buffering.
+5. **`express.json()` & `cookieParser()`** — Parses payloads and `HttpOnly` cookies (malformed JSON `SyntaxError` maps to `400`).
+6. **`sanitize()`** — Recursively strips `$` keys, `__proto__`, and null bytes across `body`, `params`, and Express 5 read-only `query`.
+7. **`doubleCsrfProtection`** — Binds CSRF tokens to `req.cookies['token']` with a dedicated `CSRF_SECRET` (separate from `JWT_SECRET`).
+8. **`HybridRedisStore` Rate Limiters** — Redis Lua-backed limiters with per-limiter `MemoryStore` fallback; `loginLimiter` keys on `ip + sha256(email)` and `publishLimiter`/`analyticsLimiter` key on `req.user.id`.
+9. **Route-Level `protect` / `optionalAuth` & `validate`** — `protect` caches a sanitized `AuthUser` projection (`AUTH_USER_SELECT`, never `password`) under `user:${userId}:session`, handles `TokenExpiredError` before `JsonWebTokenError`, and `validate` safely stores parsed query data on `res.locals.validated` for Express 5 compatibility.
+10. **Centralized `errorHandler` & Sentry** — `Sentry.setupExpressErrorHandler(app)` + mapped `ZodError` (`400`), `SyntaxError` (`400`), `P2002` (`409`), `P2003` (`400`), `P2023` (`400`), `P2025` (`404`), and `AppError`.
 
-## 4. Frontend Architecture
+### Session Integrity & Authorization Guards
+- **Transactional Token Family Rotation (`rotateToken`)**: Runs `findUnique` + `updateMany({ isRevoked: false })` inside `prisma.$transaction`. Reuse of a revoked token invalidates the entire token family.
+- **Credential Hygiene**: Email lookups are trimmed/lowercased (`mode: 'insensitive'`); `updateEmail` requires `currentPassword`; `updatePassword` revokes all refresh tokens and session caches; `logout` revokes the active token family and clears session cache.
+- **IDOR Prevention**: `reorderQuestions` verifies ownership of every ID in `orderedIds` and scopes the raw SQL `UPDATE` by `userId` and active `deletedAt IS NULL` parent records.
 
-- **Routing & Layout:** `react-router-dom` is used for multi-page routing, featuring `AuthLayout` for public routes and `AppLayout` with `ProtectedRoute` for authenticated sessions. The `AppLayout` features a resilient, viewport-bounded fixed sidebar (`100dvh`) that ensures stable UI transitions without layout shifts.
-- **Global Command Palette (`Ctrl+K`):** Mounted globally in `AppLayout.tsx`, allowing instant keyboard navigation across topics, questions, and pages from anywhere in the application.
-- **Notifications System:** A header notification bell backed by `useNotifications` polling query renders real-time alerts (e.g. background sync completion) with unread counters and one-click mark-as-read functionality.
-- **Unified Multi-Platform Dashboard:** The analytics dashboard combines native sheet attempts with third-party sync data (LeetCode, Codeforces). Users can interactively filter between "All Platforms", "AlgoForge Sheets", "LeetCode", and "Codeforces". Streaks are dynamically computed from the combined activity heatmap.
-- **State Management:**
-  - **Server State:** `@tanstack/react-query` handles all API communication, caching, synchronization, and optimistic UI updates (e.g., instant toggling of `isSolved` and `isStarred`).
-  - **UI State:** `Zustand` (`useUIStore`) is restricted strictly to global transient UI states (like command palette visibility and navigation targets).
-- **Component Design & UX Polish:** Built with modern design tokens, branded `<LoadingSpinner>` glowing spinners, realistic card skeletons, and custom AlgoForge `<Modal>` confirmations.
-- **Drag-and-Drop:** `@dnd-kit` powers the smooth interactive reordering of topics, subtopics, and questions with custom sortable list strategies. All reorder mutations utilize React Query `onMutate` optimistic updates to completely eliminate perceived network lag.
+---
 
-## 5. Caching Strategy
+## 4. Caching, External HTTP Resilience & Observability
 
-AlgoForge applies a **Cache-Aside** pattern backed by Redis (`ioredis`) to optimize heavy database operations across multiple modules:
+### Redis Caching (`server/src/utils/cache.ts`)
+- **Brotli Compression**: Compresses cached JSON payloads with `zlib.brotliCompress`.
+- **Atomic Lua Tag Invalidation**: `invalidateTag` executes `INVALIDATE_TAG_LUA` (`SMEMBERS` + `keyPrefix`-aware chunked `DEL` + `DEL tagKey`). `setWithTag` uses `SET_TAG_MAX_TTL_LUA` (`max(PTTL, ttlMs)`) so short-lived 300s analytics keys never truncate 24h AI Coach tags (`user:${userId}:ai`).
+- **Stampede Protection**: `getOrSet` coalesces concurrent in-process misses via a `Map<string, Promise>`, coordinates distributed locks (`SET NX PX`), and supports stale-while-revalidate.
+- **Granular Tags**: `user:${id}:session`, `user:${id}:topics`, `user:${id}:analytics`, `user:${id}:ai`, `user:${id}:review`, `user:${id}:integrations`, `user:${id}:profile`, `user:${id}:notifications`.
 
-- **Cached Domains:**
-  - **Contests:** Cross-platform contest aggregation results (LeetCode, Codeforces, CodeChef, AtCoder).
-  - **Analytics:** Summary stats, heatmaps, topic mastery, weak areas, and weekly velocity.
-  - **Spaced Repetition:** Daily review queues and review stats.
-  - **Integrations & Profiles:** Platform stats and public user profiles.
-- **TTL & Granular Invalidation Tags:** Cache entries use a 5-minute TTL. Granular cache invalidation leverages dedicated cache tags (`user:{userId}:topics`, `user:{userId}:analytics`, `user:{userId}:integrations`, `user:{userId}:profile`, `user:{userId}:review`) via `cache.invalidateTag()` to surgically invalidate only the affected cache domains without purging unrelated user data.
-- **Graceful Shutdown & Degradation:** Graceful termination safely closes Redis connections via `redis.quit()`. If Redis is offline or unconfigured, operations seamlessly fallback to PostgreSQL without application failure.
+### External HTTP Resilience (`server/src/utils/httpClient.ts`)
+- Shared `ExternalHttpClient` wraps all 6 platform adapters (LeetCode, Codeforces, CodeChef, GFG, AtCoder, GitHub), contest feeds, and Gemini calls with:
+  - Per-host Redis token-bucket rate limiting.
+  - Redis-backed circuit breakers (`CLOSED | OPEN | HALF_OPEN`).
+  - Jittered exponential backoff honoring `Retry-After` headers and strict `AbortController` timeouts.
 
-## 6. Background Processing & Distributed Workers (BullMQ)
+### Health & Metrics (`server/src/routes/health.routes.ts`)
+- `GET /api/v1/health/live` — Instant liveness probe for Render/Docker and client cold-start pre-warming.
+- `GET /api/v1/health/ready` — Verifies PostgreSQL (`SELECT 1`), Redis (`PING`), and `worker:heartbeat`.
+- `GET /api/v1/health/metrics` — Token-guarded Prometheus text exposition (`http_requests_total`, `http_request_duration_ms`, `cache_hits_total`, `cache_misses_total`, `external_api_errors_total`, `jobs_processed_total`).
 
-To keep the API fast and prevent long-running I/O or scheduled maintenance from blocking HTTP requests, AlgoForge utilizes a modular background job processing architecture backed by Redis and BullMQ:
+---
+
+## 5. Asynchronous Workers, Unified SSE & WebSockets
 
 ```
-server/src/workers/
-├── index.ts              ← Worker initialization, event listeners & job dispatch registry
-├── queues.ts             ← Queue definitions exported for services to enqueue jobs
-└── processors/
-    ├── platformSync.ts   ← Synchronizes third-party profile stats (LeetCode, Codeforces)
-    ├── trashPurge.ts     ← Daily scheduled job hard-deleting soft-deleted items > 30 days
-    ├── tokenCleanup.ts   ← Daily scheduled job removing expired & stale revoked tokens
-    ├── sheetClone.ts     ← Batched transactional cloning of public sheets
-    └── dataExport.ts     ← Asynchronous user data serialization and export
+server/src/
+├── worker.ts                   ← Standalone BullMQ worker entrypoint (ENABLE_INLINE_WORKER toggle in dev)
+├── ws/rooms.ts                 ← Authenticated WebSocket server (/ws/rooms) for Study Rooms
+└── workers/
+    ├── queues.ts               ← syncQueue, mutationQueue, exportQueue, maintenanceQueue, dlqQueue
+    ├── index.ts                ← 4-queue worker pool, DLQ routing, 30s heartbeat, repeatable crons
+    └── processors/
+        ├── platformSync.ts     ← Multi-platform sync + RatingHistory + SSE progress/completion
+        ├── sheetClone.ts       ← Batched createMany + post-commit cloneCount increment
+        ├── dataExport.ts       ← DB-backed DataExport generation (JSON, CSV, Markdown, Anki)
+        ├── contestRefresh.ts   ← Periodic contest feed refresh
+        ├── contestReminder.ts  ← Opt-in 24h/1h contest notification dispatcher
+        ├── syncScheduler.ts    ← Automated 6h background sync for active users
+        ├── trashPurge.ts       ← Daily purge of items soft-deleted > 30 days
+        └── tokenCleanup.ts     ← Daily cleanup of expired/revoked refresh tokens
 ```
 
-- **Queue Engine**: `bullmq` running on the Redis instance with automatic retries and exponential backoff.
-- **Job Registry**: A centralized dispatcher pattern in `workers/index.ts` routes jobs cleanly to pure processor functions.
-- **Scheduled Maintenance (Cron)**: Automated repeatable jobs run during off-peak hours for database hygiene (e.g., daily trash purge at 3:00 AM UTC, token cleanup at 4:00 AM UTC).
-- **Cache Invalidation**: Upon job completion, workers independently trigger `cache.invalidateTag()` so the frontend automatically receives fresh data on subsequent requests.
-- **In-App Notification Dispatch**: Processors (such as `platformSync.ts`) create in-app notifications in the PostgreSQL `Notification` table upon job completion, notifying the user via the bell icon in real time.
+- **Job Ledger (`BackgroundJob`)**: Enqueued jobs record deterministic `jobId`s (`sync:${userId}:${platform}`, `clone:${userId}:${sheetId}`, `export:${userId}`), progress updates, failure diagnostics, and retry support (`GET /api/v1/jobs`, `POST /api/v1/jobs/:id/retry`). Failure notifications fire only on the final retry attempt.
+- **Unified SSE Event Bus (`GET /api/v1/events/stream`)**: Backed by Redis Pub/Sub (`user:${userId}:events`) with a 5-minute replay buffer honoring `Last-Event-ID`. Workers and notifications publish `sync:progress`, `sync:complete`, `clone:complete`, `export:ready`, `notification:new`, and `job:update` events—eliminating 60s notification polling and blocking sync HTTP connections.
 
-## 7. Database Transactions & ACID Consistency
+---
 
-To prevent orphaned records and concurrency race conditions, all multi-step database mutations are encapsulated within atomic **Prisma database transactions** (`prisma.$transaction`):
+## 6. Database Engineering & Data Model (PostgreSQL + Prisma)
 
-- **Question Attempts (`addAttemptTransaction`):** Creates the attempt record and increments question attempt counters/status atomically in a single pipeline.
-- **Refresh Token Rotation (`rotateToken`):** Atomically revokes the old refresh token and creates the new child token in the same session family.
-- **Group Exit (`leaveGroupTransaction`):** Atomically removes the group member, checks remaining member counts, and deletes the orphaned group if no members remain.
-- **Hierarchical Reordering (`reorder`):** Updates the display orders across multiple topics, subtopics, or questions. Reordering leverages highly-efficient single `$executeRawUnsafe` queries (using `UPDATE ... SET order = CASE id ...`) to collapse N queries into 1 atomic operation.
-- **Background Maintenance:** Batch deletions during trash purging and token cleanups run inside atomic transactions.
+- **Denormalized Ownership & Partial Indexes**: `Question.userId` FK eliminates multi-hop `Topic`/`SubTopic` joins on review queues, stats, and analytics. Migration `20261129133000_overhaul_baseline_and_features` adds partial composite indexes (`WHERE "deletedAt" IS NULL`) and configures `pg.Pool` with `statement_timeout: 10000`.
+- **SQL-Native Analytics (`analytics.repository.ts`)**: `DATE_TRUNC('day', ...)` heatmaps, ISO-week (`IYYY-Www`) velocity aggregations, pattern diagnostics, readiness scoring, and SQL `ORDER BY RANDOM()` exploration run directly in PostgreSQL.
+- **True SM-2 & Deep Practice Columns**: `Question` stores `easeFactor`, `intervalDays`, `repetitions`, `lapses`, `lastConfidence`, `timeComplexity`, `spaceComplexity`, and `patternTags`; `QuestionAttempt` stores `durationSeconds`, `hintsUsed`, `mistakeType`, `timeComplexity`, `spaceComplexity`, `codeSnapshot`, `language`, and `isRevision`.
+- **Extended Domain Tables**: `BackgroundJob`, `ContestReminder`, `StudyPath`, `HintSession`, `StudyRoom`, `StudyRoomParticipant`, `GroupChallenge`, `GroupActivity`, `RatingHistory`, and `DataExport`.
 
-## 8. Data Model (PostgreSQL)
+---
 
-```mermaid
-erDiagram
-    User ||--o{ Topic : owns
-    Topic ||--o{ SubTopic : contains
-    Topic ||--o{ Question : contains
-    SubTopic ||--o{ Question : contains
-    User ||--o{ QuestionAttempt : makes
-    Question ||--o{ QuestionAttempt : has
-    Question ||--o{ QuestionTag : tagged_with
-    Tag ||--o{ QuestionTag : categorizes
-    User ||--o{ Sheet : publishes
-    User ||--o{ GroupMember : joins
-    Group ||--o{ GroupMember : has
-    User ||--o{ RefreshToken : authenticates
-    User ||--o{ Notification : receives
+## 7. Intelligence, Learning & Social Systems
 
-    User {
-        String id PK
-        String name
-        String email
-        String password
-        String username
-        String bio
-        String avatarUrl
-        Boolean isProfilePublic
-        String defaultHeatmapRange
-    }
-    RefreshToken {
-        String id PK
-        String token
-        String userId FK
-        String family
-        Boolean isRevoked
-        DateTime expiresAt
-    }
-    Sheet {
-        String id PK
-        String title
-        String description
-        String authorId FK
-        Boolean isPublic
-        Json topics
-    }
-    Group {
-        String id PK
-        String name
-        String inviteCode
-    }
-    GroupMember {
-        String id PK
-        String groupId FK
-        String userId FK
-        String role
-    }
-    PlatformIntegration {
-        String id PK
-        String userId FK
-        String platform
-        String username
-        Int solvedCount
-        Int rating
-        Int maxRating
-        Int contributions
-        String tier
-        Json activityData
-    }
-    Notification {
-        String id PK
-        String userId FK
-        String title
-        String message
-        String type
-        Boolean isRead
-        String link
-        DateTime createdAt
-    }
-    Topic {
-        String id PK
-        String title
-        Int order
-        String userId FK
-        DateTime deletedAt
-    }
-    SubTopic {
-        String id PK
-        String title
-        Int order
-        String topicId FK
-        DateTime deletedAt
-    }
-    Question {
-        String id PK
-        String title
-        Boolean isSolved
-        String difficulty
-        String topicId FK
-        String subTopicId FK
-        DateTime deletedAt
-        DateTime lastAttemptedAt
-        Int attemptCount
-        DateTime nextReviewAt
-    }
-    QuestionAttempt {
-        String id PK
-        DateTime solvedAt
-        Int confidence
-        String questionId FK
-        String userId FK
-    }
-    Tag {
-        String id PK
-        String name
-        String category
-    }
-    QuestionTag {
-        String questionId FK
-        String tagId FK
-    }
-```
+- **AI Sheet Copilot (`/api/v1/sheets/agent/{plan,apply}`)**: Generates structured `SheetActionDiff` plans via Google Gemini with Zod output validation, deterministic heuristic fallback, `publishSheet` size/empty guards, and atomic `workspace` / `sheet` / `replace` commits.
+- **AI Study Coach & Stateful Socratic Copilot (`/api/v1/ai/*`)**: 24h cached tactical coach (`user:${userId}:ai` tag) + 1h cooldown; multi-turn `HintSession` Socratic drawer reading live scratchpad `userCode`, checking all fields/code fences against `CODE_LEAK_REGEX`, and penalizing SM-2 ease on `hintsUsed`; adaptive `StudyPath` generation & rebalancing.
+- **Solved Metrics Isolation**: `/app/sheet` tracks personal sheet progress (`useTopicStats`). Dashboard `HeroStatsBar` and `/u/:username` "Total Solved" calculate strictly from linked competitive platforms (`integrations`).
+- **Social & Competitive Loops**: Weighted multi-platform group leaderboards (`?window=7d|30d|all&source=combined|local`), group challenges & activity feeds, real-time `/ws/rooms` mock sprint arenas, public `/discover` marketplace with selective topic cloning, and `/u/:username` portfolios with embeddable `card.svg` badges.
 
-## 9. AI Agent, Intelligence Layer & Real-Time Sync
+---
 
-AlgoForge incorporates an intelligent learning system and tool-calling agent to optimize study efficiency and automate curriculum generation:
+## 8. Frontend Architecture (`client/`)
 
-### A. Tool-Calling Sheet Agent (Human-in-the-Loop)
-- **Natural Language Sheet Operations (`/api/v1/sheets/agent/plan` & `/api/v1/sheets/agent/apply`):** Users can input natural language prompts, target specific companies (e.g., "Google L4 Interview Prep"), paste job descriptions, or ask for curated sets (e.g., "Top 75 dynamic programming problems").
-- **Gemini Function Calling with Resilient Fallback:** The backend leverages Google Gemini 3.6 Flash (`@google/genai`) with structured tool definitions. If Gemini is unavailable, rate-limited, or unconfigured, an internal heuristic engine automatically takes over without user-facing failures.
-- **Structured Action Diff:** Rather than blindly overwriting user data, the agent computes a verifiable diff (`+added questions`, `-pruned solved questions`, and reordered topics). Users inspect and selectively toggle proposed changes in an interactive drawer before committing.
-- **Atomic Destination Modes:**
-  - `workspace`: Appends newly generated topics and questions directly to the user's active personal curriculum.
-  - `sheet`: Creates a new standalone public or private sheet without altering current active topics.
-  - `replace`: Replaces the current curriculum in an atomic Prisma transaction after verifying ownership across direct and nested subtopic hierarchies.
+- **Design System ("Precision Editorial Terminal")**:
+  - Tailwind v4 with `@custom-variant dark (&:where(.dark, .dark *));`, zero-FOUC `<head>` theme script, semantic `--bg-canvas` / `--bg-surface` / `--bg-elevated` / `--bg-overlay` surfaces, 1px `--border-subtle` hairlines, Cobalt `#3b82f6` primary + AI-exclusive Teal `#14b8a6`, semantic difficulty badges (`Basic`, `Easy`, `Medium`, `Hard`), `Inter` + `JetBrains Mono` with `tabular-nums`, and `Compact`/`Comfortable` density modes.
+- **Single-Scroll Shell & Virtualization**:
+  - `AppLayout` owns the single `<main ref={mainScrollRef}>` scroll container (exposed via `useAppShell`) and Zen Focus Mode (`F`), 3-group sidebar, mobile `More` drawer, `JobStatusPopover`, and `ServerWakingBanner` (>2.5s cold-start indicator).
+  - `SheetPage` flattens `[TopicRow, SubTopicRow, QuestionRow]` into a single `@tanstack/react-virtual` list bound to `mainScrollRef`, enabling `CommandPalette` (`Ctrl+K`) cross-route `scrollToIndex` jumps.
+- **Resilient Networking & Optimistic State**:
+  - `apiClient` (`client/src/api/client.ts`) implements a 15s timeout, single-flight `refreshPromise` 401 mutex, single-flight `csrfPromise` lock + 403 retry, GET 502/503/504 backoff, and deduplicated error extraction.
+  - `useEventStream` updates React Query caches live over SSE. Sheet mutations snapshot/update `['topics', *]` via `setQueriesData`, `ReviewPage` drives cards from head of unrated `queue[0]` (zero queue-skipping), and `utils/date.ts` performs UTC-safe calendar/streak math.
 
-### B. AI Study Coach & Rate Limit Token Guard
-- **Daily Tactical Recommendations (`/api/v1/ai/study-coach-plan`):** Analyzes recent activity, velocity, weak areas, and upcoming contests to generate actionable advice.
-- **Token Guard & Cooldown Architecture:** Daily plans are cached for 24 hours (`86,400s`) under `ai_coach_plan:${userId}` in Redis. Manual refreshes are locked with a 1-hour Redis TTL key (`ai_coach_cooldown:${userId}`), supported by a live countdown timer badge (`Locked (Xm)`) on the client to eliminate API token exhaustion.
-- **Evaluation Harness (`evals/`):** Automated test suite verifying schema compliance, zero solution leaks, and advice quality across 20+ test scenarios.
+---
 
-### C. Real-Time Integration Sync via Server-Sent Events (SSE)
-- **Streaming Pipeline (`GET /api/v1/integrations/sync/stream`):** Replaces blind background polling with real-time direct platform scraping streamed over SSE.
-- **Keepalive & Abort Safety:** Emits 15-second `: keepalive` heartbeats to prevent proxy timeouts, listens to `req.on('close')` to immediately abort background platform fetching if the client disconnects, and broadcasts animated progress percentages (`0%` to `100%`) directly to the client.
-- **Instant Cache Hydration:** The frontend automatically hydrates TanStack Query caches (`['integrations']`, `['integration-heatmap']`) upon receiving the `complete` event, eliminating manual page reloads.
+## 9. Testing, Containerization & CI/CD
 
-### D. CSV & JSON Sheet Importer
-- **RFC 4180 Compliant Parser:** Parses user-supplied problem sheets with support for quoted strings, escaped delimiters, and multiline values.
-- **Format Auto-Detection:** Automatically distinguishes between CSV structures and JSON schemas, routing parsed questions into the Sheet Agent's interactive diff preview before database insertion.
-
-### E. Solved Metrics Isolation Architecture
-- **Sheet Progress Isolation:** Solved question status, topic completion percentages, and progress bars are strictly isolated to `/app/sheet`.
-- **Aggregated Platform "Total Solved":** The hero metric "Total Solved" displayed on the Dashboard (`HeroStatsBar`) and Public Profile (`/u/:username`) is calculated exclusively from connected external coding platforms (`integrations`: LeetCode, Codeforces, CodeChef, GFG, AtCoder). Local sheet questions never contaminate global competitive programming stats.
-
-### F. Spaced Repetition (SM-2 Variant) & SQL-Native Analytics
-- **Modified SM-2 Algorithm:** Questions are scheduled for review based on user confidence ratings (1–5). Optimal review intervals (`nextReviewAt`) adjust dynamically to maximize long-term retention.
-- **SQL-Native Analytics Engine:** Raw PostgreSQL queries (`GROUP BY`, `CTE`, and conditional sums) in `analytics.repository.ts` offload analytics calculations to the database for instant execution.
-- **Daily Practice Plans:** `practice.service.ts` pulls dynamically from three queues: Due Spaced Repetition, Weak Topics (< 50% mastery), and Unsolved Exploration.
-
-## 10. Social & Growth Features
-
-AlgoForge includes networking effects designed to encourage collaborative learning:
-- **Public Profiles**: Users can opt-in to display their statistics, heatmap, and bio on a public `/u/username` page.
-- **Sheet Templates**: Users can publish a snapshot of their current topic tree to the public directory, allowing others to discover and clone curated question lists.
-- **Study Groups**: Users can form study groups by generating an invite code. Group leaderboards track weekly problem-solving velocity among peers.
-
-## 11. Error Handling
-
-Express 5 natively catches rejected promises, eliminating the need for `try/catch` in controllers. Errors bubble up to `errorHandler.ts`, which categorizes them:
-- **ZodError:** 400 Bad Request with field-level details.
-- **CSRF Error:** 403 Forbidden on invalid or missing tokens.
-- **Prisma Errors:** e.g., `P2002` maps to 409 Conflict.
-- **AppError:** Custom operational errors (e.g., 404 Not Found, 403 Forbidden).
-- **Unknown Errors:** Captured by Sentry (`@sentry/node` & `@sentry/react`), logged via Pino, and obscured as 500 Internal Server Error to prevent leaking stack traces.
-
-## 12. Testing Infrastructure
-
-- **Backend:** Vitest + Supertest.
-- **Frontend:** Vitest + React Testing Library (`@testing-library/react` and `@testing-library/jest-dom`).
-- **End-to-End (E2E):** Playwright for full browser integration tests.
-- **Mocking:** `vitest-mock-extended` deeply mocks the `PrismaClient` and Redis utility.
-- **Advantage:** Unit tests run entirely in-memory at lightning speed without requiring a live Docker database container, while E2E tests provide confidence in user flows.
-
-## 13. Containerization
-
-The project uses multi-stage Docker builds to minimize image sizes.
-- **Builder Stage:** Installs all `devDependencies` and compiles TypeScript / Vite.
-- **Runner Stage:** Copies only the compiled `dist/` folders and installs production dependencies, reducing attack surface and container size.
-- **Cloud Database Configuration:** Containers connect to cloud-managed database/cache services (e.g. Neon PostgreSQL, Upstash Redis) provided via environment variables in `./server/.env`, eliminating containerized DB overhead.
-
-## 14. Extreme Performance & Scalability
-
-AlgoForge implements aggressive optimizations across every layer of the stack to minimize memory footprint and provide instant interactions:
-- **True List Virtualization:** The frontend relies on `@tanstack/react-virtual` to virtualize DOM rendering for long lists of topic questions, keeping the DOM extremely lightweight and enabling locked 60 FPS drag-and-drop.
-- **Payload Pruning & Aggregations:** Prisma `.select` statements heavily prune JSON network payloads (e.g., omitting timestamps and extraneous IDs). Heavy `O(N)` algorithms like global stat counting are entirely offloaded to PostgreSQL aggregations via dedicated stats endpoints, bypassing Node.js memory limits.
-- **Brotli Cache Compression:** Redis cache payloads are synchronously compressed using Node.js's native `zlib.brotliCompress`. This reduces the cached JSON footprint by up to 95%, allowing exponential scaling of concurrent active users without requiring massive Redis instance upgrades.
-- **Code Splitting:** The Vite bundler aggressively splits `vendor` libraries (Sentry, Recharts, React) from application chunks via `manualChunks`, slashing initial page load times and maximizing browser caching.
+- **Server (`vitest` + `supertest`)**: 21 test suites (118 tests) covering auth/CSRF, IDOR, atomic Lua cache tags, SM-2 scheduling, analytics, workers, and contracts using `vitest-mock-extended`.
+- **Client (`vitest` + `@testing-library/react`)**: 4 suites (12 tests) covering `apiClient` refresh/CSRF locks, UTC-safe dates, sheet unsolve/cache hooks, and `ReviewPage` queue progression.
+- **E2E (`@playwright/test`)**: Strict unguarded browser specs in `e2e/` run in CI against healthchecked PostgreSQL 16 and Redis 7 service containers.
+- **Docker & CI**: Multi-stage `pnpm@9.1.0` workspace Dockerfiles (`docker-compose.yml` with PG16, Redis 7, API, and Nginx SPA + SSE/WS proxy) and GitHub Actions enforcing typecheck, Turbo lint/build, coverage tests, `prisma migrate deploy`, and Playwright E2E.
