@@ -7,7 +7,6 @@ import { logger } from './utils/logger.js';
 import { prisma, pool } from './config/database.js';
 import { redis } from './config/redis.js';
 import { startWorkers, closeWorkersAndQueues } from './workers/index.js';
-import { initStudyRoomWebSocket } from './ws/rooms.js';
 import { eventService } from './services/event.service.js';
 
 if (env.SENTRY_DSN) {
@@ -24,8 +23,6 @@ const startServer = async () => {
   const server = app.listen(env.PORT, '0.0.0.0', () => {
     logger.info(`🚀 Server running at http://0.0.0.0:${env.PORT}`);
   });
-
-  const wsRooms = initStudyRoomWebSocket(server);
 
   try {
     await prisma.$connect();
@@ -53,7 +50,6 @@ const startServer = async () => {
     forceTimer.unref?.();
 
     await new Promise<void>((resolve) => server.close(() => resolve()));
-    await wsRooms.close().catch(() => {});
     await eventService.close().catch(() => {});
     await closeWorkersAndQueues().catch(() => {});
     await prisma.$disconnect().catch(() => {});

@@ -22,7 +22,6 @@ import sheetAgentRoutes from './sheetAgent.routes.js';
 import healthRoutes from './health.routes.js';
 import eventRoutes from './event.routes.js';
 import jobRoutes from './job.routes.js';
-import roomRoutes from './room.routes.js';
 
 const router = Router();
 
@@ -33,13 +32,12 @@ const timingSafeEquals = (a: string, b: string): boolean => {
   return crypto.timingSafeEqual(bufA, bufB);
 };
 
-// Health & metrics endpoints
+// Health endpoints
 router.use('/health', healthRoutes);
 
 // Real-time SSE events & background job ledger
 router.use('/events', eventRoutes);
 router.use('/jobs', jobRoutes);
-router.use('/rooms', roomRoutes);
 
 // Internal cron trigger (for external schedulers when worker runs separately or on Render cron)
 router.post('/internal/cron', async (req: Request, res: Response) => {

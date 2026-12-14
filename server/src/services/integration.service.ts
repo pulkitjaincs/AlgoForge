@@ -19,7 +19,7 @@ export interface SyncProgressUpdate {
   message: string;
 }
 
-const SUPPORTED_PLATFORMS = ['leetcode', 'codeforces', 'codechef', 'gfg', 'atcoder', 'github'];
+const SUPPORTED_PLATFORMS = ['leetcode', 'codeforces', 'atcoder', 'github'];
 
 export const sanitizeIntegration = <T extends Record<string, any>>(integration: T): Omit<T, 'accessToken'> => {
   const { accessToken: _accessToken, ...safe } = integration;

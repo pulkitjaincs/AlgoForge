@@ -9,6 +9,7 @@ vi.mock('../../repositories/question.repository.js', () => ({
     findFirstWithRelations: vi.fn(),
     create: vi.fn(),
     update: vi.fn(),
+    updateIfUnmodified: vi.fn(),
     softDelete: vi.fn(),
     addAttemptTransaction: vi.fn(),
     reorder: vi.fn(),
@@ -157,6 +158,19 @@ describe('Question Service', () => {
       expect(questionRepository.countOwnedActiveQuestions).toHaveBeenCalledWith('u1', ['q1', 'q2']);
       expect(questionRepository.reorder).toHaveBeenCalledWith('u1', ['q1', 'q2']);
       expect(cache.invalidateTag).toHaveBeenCalledWith('user:u1:topics');
+    });
+
+    it('throws 409 Conflict when expectedUpdatedAt does not match current row timestamp', async () => {
+      const q = { id: 'q1', topic: { userId: 'u1', deletedAt: null } };
+      (questionRepository.findFirstWithRelations as any).mockResolvedValue(q);
+      (questionRepository.updateIfUnmodified as any).mockResolvedValue(null);
+
+      await expect(
+        questionService.updateQuestion('u1', 'q1', {
+          title: 'Updated Title',
+          expectedUpdatedAt: '2026-01-01T00:00:00.000Z',
+        })
+      ).rejects.toThrow('Question was modified concurrently; refresh and retry');
     });
   });
 

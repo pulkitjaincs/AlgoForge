@@ -38,16 +38,6 @@ const PLATFORMS: Array<{
     desc: 'Sync accepted problems, rating curve, and activity',
   },
   {
-    id: 'codechef',
-    placeholder: 'e.g. genghis_khan',
-    desc: 'Sync stars, rating, and solved count',
-  },
-  {
-    id: 'gfg',
-    placeholder: 'e.g. john_doe',
-    desc: 'Sync GeeksforGeeks coding score and solved problems',
-  },
-  {
     id: 'atcoder',
     placeholder: 'e.g. tourist',
     desc: 'Sync AtCoder rating and contest history',

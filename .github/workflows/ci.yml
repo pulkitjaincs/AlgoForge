@@ -114,6 +114,10 @@ jobs:
         working-directory: server
         run: pnpm exec prisma migrate deploy
 
+      - name: Integration Tests (Real Postgres + Redis)
+        if: steps.changes.outputs.run_e2e == 'true'
+        run: pnpm --filter algoforge-server run test:integration
+
       - name: Install Playwright Browsers
         if: steps.changes.outputs.run_e2e == 'true'
         run: pnpm exec playwright install --with-deps chromium

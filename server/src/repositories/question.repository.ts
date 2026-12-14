@@ -66,6 +66,21 @@ export class QuestionRepository {
     });
   }
 
+  async updateIfUnmodified(
+    id: string,
+    expectedUpdatedAt: Date,
+    data: Prisma.QuestionUpdateManyMutationInput
+  ) {
+    return prisma.$transaction(async (tx) => {
+      const result = await tx.question.updateMany({
+        where: { id, deletedAt: null, updatedAt: expectedUpdatedAt },
+        data,
+      });
+      if (result.count === 0) return null;
+      return tx.question.findUnique({ where: { id } });
+    });
+  }
+
   async softDelete(id: string) {
     return prisma.question.update({
       where: { id },

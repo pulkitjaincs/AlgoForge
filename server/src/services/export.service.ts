@@ -3,7 +3,7 @@ import type { ExportFormat } from '@algoforge/shared';
 import { prisma } from '../config/database.js';
 import { AppError } from '../utils/AppError.js';
 import { cache } from '../utils/cache.js';
-import { enqueueJob, exportQueue } from '../workers/queues.js';
+import { enqueueJob, jobsQueue } from '../workers/queues.js';
 import { processDataExport } from '../workers/processors/dataExport.js';
 
 export interface RequestExportOptions {
@@ -40,9 +40,9 @@ export const requestExport = async (userId: string, options: RequestExportOption
     select: { id: true, format: true, status: true, fileName: true, expiresAt: true },
   });
 
-  if (exportQueue) {
+  if (jobsQueue) {
     const enqueued = await enqueueJob(
-      'export',
+      'jobs',
       'data-export',
       {
         userId,

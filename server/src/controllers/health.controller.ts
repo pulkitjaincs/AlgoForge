@@ -1,16 +1,7 @@
-import crypto from 'crypto';
 import { Request, Response } from 'express';
 import { prisma } from '../config/database.js';
 import { redis } from '../config/redis.js';
 import { env } from '../config/env.js';
-import { renderMetrics } from '../utils/metrics.js';
-
-const timingSafeEquals = (a: string, b: string): boolean => {
-  const bufA = Buffer.from(a);
-  const bufB = Buffer.from(b);
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
-};
 
 export const getHealth = (_req: Request, res: Response) => {
   res.status(200).json({
@@ -79,27 +70,4 @@ export const getReadiness = async (_req: Request, res: Response) => {
       timestamp: new Date().toISOString(),
     },
   });
-};
-
-export const getMetrics = (req: Request, res: Response) => {
-  const expectedToken = env.METRICS_TOKEN;
-  if (env.NODE_ENV === 'production' && !expectedToken) {
-    res.status(403).json({ success: false, error: 'Metrics endpoint disabled' });
-    return;
-  }
-
-  if (expectedToken) {
-    const authHeader = req.headers.authorization || '';
-    const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    const headerToken = (req.headers['x-metrics-token'] as string | undefined)?.trim() || '';
-    const provided = bearerToken || headerToken;
-
-    if (!provided || !timingSafeEquals(provided, expectedToken)) {
-      res.status(401).json({ success: false, error: 'Unauthorized' });
-      return;
-    }
-  }
-
-  res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
-  res.status(200).send(renderMetrics());
 };

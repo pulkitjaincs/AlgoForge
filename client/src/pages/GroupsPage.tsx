@@ -1,5 +1,4 @@
 import { useState, useEffect, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
 import {
   Users,
@@ -12,9 +11,7 @@ import {
   Trophy,
   Flame,
   Activity,
-  Timer,
   AlertCircle,
-  ArrowRight,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -27,23 +24,17 @@ import {
   useGroupFeed,
   useCreateChallenge,
 } from '../hooks/useGroups';
-import { useCreateRoom, useJoinRoom } from '../hooks/useRooms';
-import { useTopics } from '../hooks/useTopics';
 import { extractApiError } from '../api/client';
 import { formatRelativeTime } from '../utils/date';
 import { Modal } from '../components/shared/Modal';
 
-type DetailTab = 'leaderboard' | 'challenges' | 'feed' | 'rooms';
+type DetailTab = 'leaderboard' | 'challenges' | 'feed';
 
 export default function GroupsPage() {
-  const navigate = useNavigate();
   const myGroupsQuery = useMyGroups();
   const createGroup = useCreateGroup();
   const joinGroup = useJoinGroup();
   const leaveGroup = useLeaveGroup();
-  const createRoom = useCreateRoom();
-  const joinRoom = useJoinRoom();
-  const { data: topics = [] } = useTopics('');
 
   const groups: any[] = useMemo(() => myGroupsQuery.data || [], [myGroupsQuery.data]);
 
@@ -57,11 +48,9 @@ export default function GroupsPage() {
   const [isJoinModalOpen, setIsJoinModalOpen] = useState(false);
   const [isLeaveModalOpen, setIsLeaveModalOpen] = useState(false);
   const [isChallengeModalOpen, setIsChallengeModalOpen] = useState(false);
-  const [isCreateRoomModalOpen, setIsCreateRoomModalOpen] = useState(false);
 
   const [newGroupName, setNewGroupName] = useState('');
   const [inviteCode, setInviteCode] = useState('');
-  const [roomCodeInput, setRoomCodeInput] = useState('');
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
   const [challengeForm, setChallengeForm] = useState(() => ({
@@ -70,12 +59,6 @@ export default function GroupsPage() {
     targetValue: 10,
     endsAt: new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10),
   }));
-
-  const [roomForm, setRoomForm] = useState({
-    title: 'Evening Mock Sprint',
-    durationMinutes: 60,
-    questionIds: [] as string[],
-  });
 
   // Select first group automatically when available
   useEffect(() => {
@@ -102,21 +85,6 @@ export default function GroupsPage() {
   });
   const feedQuery = useGroupFeed(selectedGroupId);
   const createChallenge = useCreateChallenge(selectedGroupId);
-
-  const availableQuestions = useMemo(() => {
-    const out: Array<{ id: string; title: string; difficulty?: string }> = [];
-    topics.forEach((t) => {
-      (t.questions || []).forEach((q) =>
-        out.push({ id: q.id, title: q.title, difficulty: q.difficulty })
-      );
-      (t.subTopics || []).forEach((st) =>
-        (st.questions || []).forEach((q) =>
-          out.push({ id: q.id, title: q.title, difficulty: q.difficulty })
-        )
-      );
-    });
-    return out;
-  }, [topics]);
 
   const copyCode = (code: string) => {
     navigator.clipboard.writeText(code);
@@ -184,38 +152,6 @@ export default function GroupsPage() {
     );
   };
 
-  const handleCreateRoom = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (roomForm.questionIds.length === 0) {
-      toast.error('Select at least 1 problem from your sheet');
-      return;
-    }
-    createRoom.mutate(
-      {
-        title: roomForm.title.trim(),
-        groupId: selectedGroupId || undefined,
-        durationMinutes: Number(roomForm.durationMinutes) || 60,
-        questionIds: roomForm.questionIds,
-      },
-      {
-        onSuccess: (room) => {
-          setIsCreateRoomModalOpen(false);
-          navigate(`/app/rooms/${room.id}`);
-        },
-      }
-    );
-  };
-
-  const handleJoinRoom = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!roomCodeInput.trim()) return;
-    joinRoom.mutate(roomCodeInput.trim(), {
-      onSuccess: (room) => {
-        navigate(`/app/rooms/${room.id}`);
-      },
-    });
-  };
-
   const groupDetail = groupDetailQuery.data;
   const rawFeed = feedQuery.data as any;
   const activities: any[] = Array.isArray(rawFeed)
@@ -228,17 +164,17 @@ export default function GroupsPage() {
   return (
     <div className="space-y-6 animate-fade-in">
       <Helmet>
-        <title>Study Groups &amp; Rooms — AlgoForge</title>
+        <title>Study Groups — AlgoForge</title>
       </Helmet>
 
       {/* Header */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-end gap-4">
         <div>
           <h1 className="text-2xl font-bold text-text-main tracking-tight">
-            Study Groups &amp; Mock Rooms
+            Study Groups
           </h1>
           <p className="text-xs text-text-muted mt-0.5">
-            Weighted multi-platform leaderboards, weekly challenges, and real-time mock interview sprints.
+            Weighted multi-platform leaderboards, weekly challenges, and group activity feeds.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -298,7 +234,7 @@ export default function GroupsPage() {
               You are not in any study groups yet
             </h2>
             <p className="text-xs text-text-muted max-w-md mx-auto mt-1">
-              Create a group to track weekly solve deltas with peers, or launch a solo/peer mock sprint room.
+              Create a group or join with an invite code to track weekly solve deltas with peers.
             </p>
           </div>
           <div className="flex flex-wrap justify-center gap-3">
@@ -315,13 +251,6 @@ export default function GroupsPage() {
               className="btn-secondary text-xs"
             >
               Join via Invite Code
-            </button>
-            <button
-              type="button"
-              onClick={() => setIsCreateRoomModalOpen(true)}
-              className="btn-secondary text-xs"
-            >
-              Start Mock Sprint Room
             </button>
           </div>
         </div>
@@ -413,7 +342,6 @@ export default function GroupsPage() {
                     { id: 'leaderboard' as const, label: 'Leaderboard', icon: Trophy },
                     { id: 'challenges' as const, label: 'Weekly Challenges', icon: Flame },
                     { id: 'feed' as const, label: 'Activity Feed', icon: Activity },
-                    { id: 'rooms' as const, label: 'Study Rooms', icon: Timer },
                   ].map((tab) => {
                     const Icon = tab.icon;
                     const active = activeTab === tab.id;
@@ -599,47 +527,6 @@ export default function GroupsPage() {
                   </div>
                 )}
 
-                {/* Tab 4: Study Rooms */}
-                {activeTab === 'rooms' && (
-                  <div className="space-y-4">
-                    <div className="p-4 rounded-lg bg-bg-elevated border border-border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <div>
-                        <h3 className="text-sm font-semibold text-text-main">
-                          Timed Mock Sprint Arena
-                        </h3>
-                        <p className="text-xs text-text-muted">
-                          Launch a synchronized WebSocket sprint using questions from your sheet.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setIsCreateRoomModalOpen(true)}
-                        className="btn-primary text-xs shrink-0"
-                      >
-                        <Timer className="w-3.5 h-3.5" />
-                        Create Study Room
-                      </button>
-                    </div>
-
-                    <form onSubmit={handleJoinRoom} className="flex gap-2">
-                      <input
-                        type="text"
-                        className="input-field font-mono text-xs"
-                        placeholder="Enter room invite code (e.g. A1B2C3D4)..."
-                        value={roomCodeInput}
-                        onChange={(e) => setRoomCodeInput(e.target.value)}
-                      />
-                      <button
-                        type="submit"
-                        disabled={joinRoom.isPending}
-                        className="btn-secondary text-xs shrink-0"
-                      >
-                        Join Room
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </button>
-                    </form>
-                  </div>
-                )}
               </>
             )}
           </div>
@@ -834,107 +721,6 @@ export default function GroupsPage() {
               className="btn-primary"
             >
               Launch Challenge
-            </button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* Create Study Room Modal */}
-      <Modal
-        isOpen={isCreateRoomModalOpen}
-        onClose={() => setIsCreateRoomModalOpen(false)}
-        title="Create Timed Study Room"
-        maxWidthClass="md:max-w-lg"
-      >
-        <form onSubmit={handleCreateRoom} className="space-y-4">
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="input-label">Room Title</label>
-              <input
-                type="text"
-                required
-                className="input-field"
-                value={roomForm.title}
-                onChange={(e) => setRoomForm({ ...roomForm, title: e.target.value })}
-              />
-            </div>
-            <div>
-              <label className="input-label">Duration (min)</label>
-              <input
-                type="number"
-                min={15}
-                max={240}
-                required
-                className="input-field font-mono"
-                value={roomForm.durationMinutes}
-                onChange={(e) =>
-                  setRoomForm({ ...roomForm, durationMinutes: Number(e.target.value) })
-                }
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="input-label">
-              Select Problems from Sheet ({roomForm.questionIds.length}/10)
-            </label>
-            {availableQuestions.length === 0 ? (
-              <p className="text-xs text-text-muted">
-                Add questions to your Sheet first to create a mock sprint room.
-              </p>
-            ) : (
-              <div className="max-h-48 overflow-y-auto space-y-1.5 border border-border-subtle rounded-lg p-2 bg-bg-elevated">
-                {availableQuestions.slice(0, 40).map((q) => {
-                  const checked = roomForm.questionIds.includes(q.id);
-                  return (
-                    <label
-                      key={q.id}
-                      className="flex items-center justify-between gap-2 px-2 py-1.5 rounded hover:bg-bg-surface text-xs cursor-pointer"
-                    >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => {
-                            if (checked) {
-                              setRoomForm({
-                                ...roomForm,
-                                questionIds: roomForm.questionIds.filter((id) => id !== q.id),
-                              });
-                            } else if (roomForm.questionIds.length < 10) {
-                              setRoomForm({
-                                ...roomForm,
-                                questionIds: [...roomForm.questionIds, q.id],
-                              });
-                            }
-                          }}
-                        />
-                        <span className="truncate text-text-main">{q.title}</span>
-                      </span>
-                      <span className="text-[10px] font-mono text-text-muted shrink-0">
-                        {q.difficulty || 'Medium'}
-                      </span>
-                    </label>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setIsCreateRoomModalOpen(false)}
-              className="btn-secondary"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={createRoom.isPending || roomForm.questionIds.length === 0}
-              className="btn-primary"
-            >
-              Create Room
             </button>
           </div>
         </form>

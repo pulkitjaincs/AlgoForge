@@ -19,7 +19,6 @@ const NotFoundPage = React.lazy(() => import('./pages/NotFoundPage'));
 
 const DiscoverSheetsPage = React.lazy(() => import('./pages/DiscoverSheetsPage'));
 const GroupsPage = React.lazy(() => import('./pages/GroupsPage'));
-const StudyRoomPage = React.lazy(() => import('./pages/StudyRoomPage'));
 const PublicProfilePage = React.lazy(() => import('./pages/PublicProfilePage'));
 const TrashPage = React.lazy(() => import('./pages/TrashPage'));
 const IntegrationsPage = React.lazy(() => import('./pages/IntegrationsPage'));
@@ -70,7 +69,6 @@ export default function App() {
                 <Route path="profile" element={<ProfilePage />} />
                 <Route path="discover" element={<DiscoverSheetsPage />} />
                 <Route path="groups" element={<GroupsPage />} />
-                <Route path="rooms/:roomId" element={<StudyRoomPage />} />
                 <Route path="trash" element={<TrashPage />} />
                 <Route path="settings" element={<SettingsPage />} />
                 <Route path="integrations" element={<IntegrationsPage />} />

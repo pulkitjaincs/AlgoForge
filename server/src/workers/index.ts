@@ -2,17 +2,8 @@ import { Worker, type Job } from 'bullmq';
 import { env } from '../config/env.js';
 import { redis } from '../config/redis.js';
 import { logger } from '../utils/logger.js';
-import { metrics } from '../utils/metrics.js';
 import { jobService } from '../services/job.service.js';
-import {
-  SYNC_QUEUE_NAME,
-  MUTATION_QUEUE_NAME,
-  EXPORT_QUEUE_NAME,
-  MAINTENANCE_QUEUE_NAME,
-  maintenanceQueue,
-  dlqQueue,
-  closeQueues,
-} from './queues.js';
+import { SYNC_QUEUE_NAME, JOBS_QUEUE_NAME, jobsQueue, closeQueues } from './queues.js';
 import { processPlatformSync } from './processors/platformSync.js';
 import { processSheetClone } from './processors/sheetClone.js';
 import { processDataExport } from './processors/dataExport.js';
@@ -28,21 +19,23 @@ const syncRegistry: Record<string, JobHandler> = {
   'platform-sync': processPlatformSync,
 };
 
-const mutationRegistry: Record<string, JobHandler> = {
+const jobsRegistry: Record<string, JobHandler> = {
   'sheet-clone': processSheetClone,
-};
-
-const exportRegistry: Record<string, JobHandler> = {
   'data-export': processDataExport,
-};
-
-const maintenanceRegistry: Record<string, JobHandler> = {
   'trash-purge': processTrashPurge,
   'token-cleanup': processTokenCleanup,
   'contest-refresh': processContestRefresh,
   'sync-scheduler': processSyncScheduler,
   'contest-reminder': processContestReminder,
 };
+
+const maintenanceJobs = [
+  'trash-purge',
+  'token-cleanup',
+  'contest-refresh',
+  'sync-scheduler',
+  'contest-reminder',
+] as const;
 
 const workers: Worker[] = [];
 let heartbeatInterval: NodeJS.Timeout | null = null;
@@ -75,7 +68,6 @@ const createWorker = (queueName: string, registry: Record<string, JobHandler>, c
   });
 
   w.on('completed', async (job, result) => {
-    metrics.recordJobProcessed(queueName, job.name, 'completed');
     logger.info({ jobId: job.id, jobName: job.name, queue: queueName }, 'Job completed successfully');
 
     const bgJobId = typeof job.data?.backgroundJobId === 'string' ? job.data.backgroundJobId : undefined;
@@ -89,26 +81,12 @@ const createWorker = (queueName: string, registry: Record<string, JobHandler>, c
 
   w.on('failed', async (job, err) => {
     const jobName = job?.name || 'unknown';
-    metrics.recordJobProcessed(queueName, jobName, 'failed');
     logger.error({ err, jobId: job?.id, jobName, queue: queueName, attemptsMade: job?.attemptsMade }, 'Job failed');
 
     const maxAttempts = job?.opts?.attempts ?? 1;
     const isExhausted = (job?.attemptsMade ?? 0) >= maxAttempts;
 
     if (isExhausted && job) {
-      if (dlqQueue) {
-        await dlqQueue
-          .add('dead-letter', {
-            originalQueue: queueName,
-            jobName: job.name,
-            bullJobId: job.id,
-            data: job.data,
-            error: err.message,
-            failedAt: new Date().toISOString(),
-          })
-          .catch((dlqErr) => logger.error({ err: dlqErr, jobId: job.id }, 'Failed routing job to DLQ'));
-      }
-
       const bgJobId = typeof job.data?.backgroundJobId === 'string' ? job.data.backgroundJobId : undefined;
       if (bgJobId) {
         await jobService.failJob(bgJobId, err.message).catch((updateErr) => {
@@ -131,7 +109,7 @@ const writeWorkerHeartbeat = async () => {
 };
 
 export const registerMaintenanceSchedules = async (): Promise<void> => {
-  if (!maintenanceQueue) return;
+  if (!jobsQueue) return;
 
   const schedules: Array<{ id: string; pattern: string; name: string }> = [
     { id: 'trash-purge', pattern: '0 3 * * *', name: 'trash-purge' },
@@ -143,7 +121,7 @@ export const registerMaintenanceSchedules = async (): Promise<void> => {
 
   await Promise.all(
     schedules.map((s) =>
-      maintenanceQueue!
+      jobsQueue!
         .upsertJobScheduler(s.id, { pattern: s.pattern }, { name: s.name })
         .catch((err) => logger.error({ err, scheduler: s.id }, 'Failed to schedule maintenance job'))
     )
@@ -152,20 +130,23 @@ export const registerMaintenanceSchedules = async (): Promise<void> => {
 
 export const triggerMaintenanceJob = async (jobName: string): Promise<string[]> => {
   const names =
-    jobName === 'all' ? Object.keys(maintenanceRegistry) : jobName in maintenanceRegistry ? [jobName] : [];
+    jobName === 'all'
+      ? [...maintenanceJobs]
+      : (maintenanceJobs as readonly string[]).includes(jobName)
+        ? [jobName]
+        : [];
 
   if (names.length === 0) {
     throw new Error(`Unknown maintenance job: ${jobName}`);
   }
 
-  if (maintenanceQueue) {
-    await Promise.all(names.map((name) => maintenanceQueue!.add(name, { triggeredBy: 'internal-cron' })));
+  if (jobsQueue) {
+    await Promise.all(names.map((name) => jobsQueue!.add(name, { triggeredBy: 'internal-cron' })));
     return names;
   }
 
-  // Fallback to direct execution when Redis is not configured
   for (const name of names) {
-    const handler = maintenanceRegistry[name];
+    const handler = jobsRegistry[name];
     await handler({ id: `inline-${Date.now()}`, name, data: {} } as unknown as Job);
   }
   return names;
@@ -181,9 +162,7 @@ export const startWorkers = async (): Promise<void> => {
   started = true;
   workers.push(
     createWorker(SYNC_QUEUE_NAME, syncRegistry, 3),
-    createWorker(MUTATION_QUEUE_NAME, mutationRegistry, 5),
-    createWorker(EXPORT_QUEUE_NAME, exportRegistry, 2),
-    createWorker(MAINTENANCE_QUEUE_NAME, maintenanceRegistry, 2)
+    createWorker(JOBS_QUEUE_NAME, jobsRegistry, 4)
   );
 
   await registerMaintenanceSchedules();
@@ -193,7 +172,7 @@ export const startWorkers = async (): Promise<void> => {
   }, 30_000);
   heartbeatInterval.unref?.();
 
-  logger.info('✅ BullMQ workers started across 4 queues');
+  logger.info('✅ BullMQ workers started across 2 queues (sync-queue, jobs-queue)');
 };
 
 export const closeWorkersAndQueues = async (): Promise<void> => {

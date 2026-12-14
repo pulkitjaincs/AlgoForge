@@ -255,6 +255,7 @@ export const updateQuestionSchema = z.object({
     spaceComplexity: z.string().max(100).nullable().optional(),
     notes: z.string().max(20000).optional(),
     isStarred: z.boolean().optional(),
+    expectedUpdatedAt: z.string().datetime({ offset: true }).optional(),
   }),
 });
 

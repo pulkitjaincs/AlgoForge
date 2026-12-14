@@ -17,7 +17,7 @@ vi.mock('../../repositories/sheet.repository.js', () => ({
 }));
 
 vi.mock('../../workers/queues.js', () => ({
-  mutationQueue: {},
+  jobsQueue: {},
   enqueueJob: vi.fn().mockResolvedValue({ jobId: 'job-clone-1', queued: true, deduplicated: false }),
 }));
 
@@ -44,7 +44,7 @@ describe('Sheet Service', () => {
       const res = await sheetService.cloneSheet('u1', 's1', [0, 2]);
 
       expect(enqueueJob).toHaveBeenCalledWith(
-        'mutation',
+        'jobs',
         'sheet-clone',
         { userId: 'u1', sheetId: 's1', selectedTopicIndexes: [0, 2] },
         { jobId: 'clone:u1:s1' }

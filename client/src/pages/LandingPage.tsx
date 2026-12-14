@@ -263,7 +263,7 @@ export default function LandingPage() {
               <div className="space-y-4 animate-fade-in text-left">
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 tabular-nums">
                   {[
-                    { label: 'Platform Solved', value: '642', sub: 'LC · CF · GFG' },
+                    { label: 'Platform Solved', value: '642', sub: 'LC · CF · AC' },
                     { label: 'Sheet Solved', value: '184', sub: '72% mastery' },
                     { label: 'Dual Streak', value: '19d / 11d', sub: 'Solve · Revision' },
                     { label: 'Readiness Score', value: '84 / 100', sub: 'Peak Form' },
@@ -335,7 +335,7 @@ export default function LandingPage() {
             <FeatureCard
               icon={<BarChart3 className="w-5 h-5 text-success" />}
               title="Cross-Platform Telemetry"
-              desc="Sync LeetCode, Codeforces, CodeChef, GFG, AtCoder, and GitHub via background jobs and live SSE updates."
+              desc="Sync LeetCode, Codeforces, AtCoder, and GitHub via background jobs and live SSE updates."
             />
             <FeatureCard
               icon={<Target className="w-5 h-5 text-brand-primary" />}
@@ -344,8 +344,8 @@ export default function LandingPage() {
             />
             <FeatureCard
               icon={<Users className="w-5 h-5 text-brand-ai" />}
-              title="Study Groups & Mock Sprints"
-              desc="Compete on weighted multi-platform leaderboards, weekly challenges, and real-time WebSocket study rooms."
+              title="Study Groups & Challenges"
+              desc="Compete on weighted multi-platform leaderboards, weekly challenges, and shared group activity feeds."
             />
           </div>
         </div>

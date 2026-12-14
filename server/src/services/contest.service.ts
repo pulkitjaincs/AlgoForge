@@ -217,8 +217,7 @@ export const getUpcomingContests = async (
   const allContests = await cache.getOrSet<Contest[]>(
     CONTESTS_CACHE_KEY,
     fetchAndCombineContests,
-    900,
-    { swrSeconds: 1800 }
+    900
   );
 
   return (allContests || []).filter((c) => {

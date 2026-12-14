@@ -7,7 +7,7 @@ import { env } from './env.js';
 const connectionString = `${env.DATABASE_URL}`;
 export const pool = new Pool({
   connectionString,
-  max: 50,
+  max: env.DB_POOL_MAX,
   statement_timeout: 10000,
   idleTimeoutMillis: 30000,
 });

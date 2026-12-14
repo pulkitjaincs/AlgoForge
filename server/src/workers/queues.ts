@@ -6,20 +6,9 @@ import { logger } from '../utils/logger.js';
 import { eventService } from '../services/event.service.js';
 
 export const SYNC_QUEUE_NAME = 'sync-queue';
-export const MUTATION_QUEUE_NAME = 'mutation-queue';
-export const EXPORT_QUEUE_NAME = 'export-queue';
-export const MAINTENANCE_QUEUE_NAME = 'maintenance-queue';
-export const DLQ_QUEUE_NAME = 'algoforge-dlq';
+export const JOBS_QUEUE_NAME = 'jobs-queue';
 
-export type QueueAlias =
-  | 'sync'
-  | 'mutation'
-  | 'export'
-  | 'maintenance'
-  | typeof SYNC_QUEUE_NAME
-  | typeof MUTATION_QUEUE_NAME
-  | typeof EXPORT_QUEUE_NAME
-  | typeof MAINTENANCE_QUEUE_NAME;
+export type QueueAlias = 'sync' | 'jobs' | typeof SYNC_QUEUE_NAME | typeof JOBS_QUEUE_NAME;
 
 const createQueue = (name: string, defaultJobOptions?: JobsOptions): Queue | null => {
   if (!env.REDIS_URL) return null;
@@ -40,38 +29,13 @@ const createQueue = (name: string, defaultJobOptions?: JobsOptions): Queue | nul
 };
 
 export const syncQueue = createQueue(SYNC_QUEUE_NAME);
-export const mutationQueue = createQueue(MUTATION_QUEUE_NAME);
-export const exportQueue = createQueue(EXPORT_QUEUE_NAME);
-export const maintenanceQueue = createQueue(MAINTENANCE_QUEUE_NAME, {
-  attempts: 2,
-  backoff: { type: 'exponential', delay: 5000 },
-});
-export const dlqQueue = createQueue(DLQ_QUEUE_NAME, {
-  attempts: 1,
-  removeOnComplete: false,
-  removeOnFail: false,
-});
-
-// Backward-compatible alias for legacy callers
-export const backgroundQueue = mutationQueue;
+export const jobsQueue = createQueue(JOBS_QUEUE_NAME);
 
 export const getQueueByName = (queueName: QueueAlias | string): { name: string; queue: Queue | null } => {
-  switch (queueName) {
-    case 'sync':
-    case SYNC_QUEUE_NAME:
-      return { name: SYNC_QUEUE_NAME, queue: syncQueue };
-    case 'mutation':
-    case MUTATION_QUEUE_NAME:
-      return { name: MUTATION_QUEUE_NAME, queue: mutationQueue };
-    case 'export':
-    case EXPORT_QUEUE_NAME:
-      return { name: EXPORT_QUEUE_NAME, queue: exportQueue };
-    case 'maintenance':
-    case MAINTENANCE_QUEUE_NAME:
-      return { name: MAINTENANCE_QUEUE_NAME, queue: maintenanceQueue };
-    default:
-      return { name: MUTATION_QUEUE_NAME, queue: mutationQueue };
+  if (queueName === 'sync' || queueName === SYNC_QUEUE_NAME) {
+    return { name: SYNC_QUEUE_NAME, queue: syncQueue };
   }
+  return { name: JOBS_QUEUE_NAME, queue: jobsQueue };
 };
 
 export interface EnqueueJobResult {
@@ -109,7 +73,6 @@ export async function enqueueJob<T extends Record<string, unknown>>(
             queued: true,
           };
         }
-        // Remove finished/failed job with same deterministic ID so re-enqueue succeeds
         await existing.remove().catch(() => {});
       }
     } catch (err) {
@@ -173,8 +136,6 @@ export async function enqueueJob<T extends Record<string, unknown>>(
 }
 
 export async function closeQueues(): Promise<void> {
-  const queues = [syncQueue, mutationQueue, exportQueue, maintenanceQueue, dlqQueue].filter(
-    (q): q is Queue => q !== null
-  );
+  const queues = [syncQueue, jobsQueue].filter((q): q is Queue => q !== null);
   await Promise.allSettled(queues.map((q) => q.close()));
 }

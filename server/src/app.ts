@@ -11,7 +11,6 @@ import { requestLogger } from './middleware/requestLogger.js';
 import { sanitize } from './middleware/sanitize.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { generalLimiter } from './middleware/rateLimiter.js';
-import { metricsMiddleware } from './utils/metrics.js';
 import { doubleCsrfProtection, generateToken } from './config/csrf.js';
 
 import apiRoutes from './routes/index.js';
@@ -21,10 +20,9 @@ const app = express();
 // Trust reverse proxy headers (required on Render, Railway, Heroku)
 app.set('trust proxy', 1);
 
-// Observability — mount requestId, requestLogger & metrics BEFORE CSRF/rateLimit/JSON parse
+// Observability — mount requestId & requestLogger BEFORE CSRF/rateLimit/JSON parse
 app.use(requestId);
 app.use(requestLogger);
-app.use(metricsMiddleware);
 
 // Allowed CORS origins
 const allowedOrigins = new Set<string>([

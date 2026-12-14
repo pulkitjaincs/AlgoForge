@@ -4,8 +4,6 @@ import { prisma } from '../../config/database.js';
 import { integrationRepository } from '../../repositories/integration.repository.js';
 import { syncCodeforces } from '../../services/platforms/codeforces.js';
 import { syncLeetcode } from '../../services/platforms/leetcode.js';
-import { syncCodechef } from '../../services/platforms/codechef.js';
-import { syncGfg } from '../../services/platforms/gfg.js';
 import { syncAtcoder } from '../../services/platforms/atcoder.js';
 import { syncGithub } from '../../services/platforms/github.js';
 import { cache } from '../../utils/cache.js';
@@ -16,8 +14,6 @@ import { jobService } from '../../services/job.service.js';
 export const syncPlatform = async (platform: string, username: string): Promise<PlatformStats | null> => {
   if (platform === 'codeforces') return await syncCodeforces(username);
   if (platform === 'leetcode') return await syncLeetcode(username);
-  if (platform === 'codechef') return await syncCodechef(username);
-  if (platform === 'gfg') return await syncGfg(username);
   if (platform === 'atcoder') return await syncAtcoder(username);
   if (platform === 'github') return await syncGithub(username);
   return null;

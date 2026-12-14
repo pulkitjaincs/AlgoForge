@@ -155,10 +155,23 @@ export const updateQuestion = async (
   data: Partial<UpdateQuestionInput> & { notes?: string }
 ) => {
   await assertQuestionOwnership(userId, questionId);
-  const sanitizedData: Record<string, unknown> = { ...data };
+  const { expectedUpdatedAt, ...rest } = data;
+  const sanitizedData: Record<string, unknown> = { ...rest };
   if (sanitizedData.problemUrl === null) sanitizedData.problemUrl = '#';
   if (sanitizedData.resource === null) sanitizedData.resource = '#';
-  const updated = await questionRepository.update(questionId, sanitizedData as any);
+
+  const updated = expectedUpdatedAt
+    ? await questionRepository.updateIfUnmodified(
+        questionId,
+        new Date(expectedUpdatedAt),
+        sanitizedData as any
+      )
+    : await questionRepository.update(questionId, sanitizedData as any);
+
+  if (!updated) {
+    throw new AppError('Question was modified concurrently; refresh and retry', 409);
+  }
+
   await cache.invalidateTag(`user:${userId}:topics`);
   await cache.invalidateTag(`user:${userId}:analytics`);
   return updated;

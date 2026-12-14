@@ -4,7 +4,7 @@ import { sheetRepository, PublicSheetsFilter } from '../repositories/sheet.repos
 import { topicRepository } from '../repositories/topic.repository.js';
 import { PublishSheetInput, ImportPreviewInput } from '@algoforge/shared';
 import { AppError } from '../utils/AppError.js';
-import { enqueueJob, mutationQueue } from '../workers/queues.js';
+import { enqueueJob, jobsQueue } from '../workers/queues.js';
 import { prisma } from '../config/database.js';
 import { cache } from '../utils/cache.js';
 import { notificationService } from './notification.service.js';
@@ -218,10 +218,10 @@ export const cloneSheet = async (
     throw new AppError('Sheet is not public', 403);
   }
 
-  if (mutationQueue) {
+  if (jobsQueue) {
     try {
       const enqueued = await enqueueJob(
-        'mutation',
+        'jobs',
         'sheet-clone',
         { userId, sheetId, selectedTopicIndexes },
         { jobId: `clone:${userId}:${sheetId}` }
